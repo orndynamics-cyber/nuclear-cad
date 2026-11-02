@@ -105,6 +105,17 @@ pub(crate) fn shell(b: &Body, opened: &[usize], thickness: f64) -> Result<Option
     let size = b.size();
     let tol = (size * 1e-7).max(1e-9) * 100.0;
     let faces: Vec<mt::Face> = b.solid.face_iter().cloned().collect();
+    // Planes, cylinders and cones the general shell offsets exactly and quickly, and keeps them
+    // those surfaces (which later booleans, such as a lip on the rim, rely on).
+    let simple = |f: &mt::Face| {
+        matches!(
+            crate::offset::surf_of(f, tol),
+            Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. } | crate::offset::Surf::Cone { .. })
+        )
+    };
+    if faces.iter().all(simple) {
+        return Ok(skip("only planes, cylinders and cones"));
+    }
     let Some(frame) = axis(&faces, tol) else { return Ok(skip("no face of revolution to take the axis from")) };
     let mut pieces: Vec<Piece> = Vec::new();
     for (i, f) in faces.iter().enumerate() {
