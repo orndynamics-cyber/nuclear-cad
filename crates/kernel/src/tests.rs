@@ -3314,22 +3314,23 @@ fn shell_of_a_body_of_revolution_keeps_one_inner_face_per_wall() {
         *q = Vec2::new(x, 70.0 * k as f64 / 9.0);
     }
     let wavy = Seg2::Bezier { n: 9, p };
-    // (name, body, top, walls): a wall's outside and inside are three faces each, the rim three
-    // and the two floors one each.
+    // (name, body, top, walls, rim): a wall's outside and inside are three faces each, the two
+    // floors one each, and the rim three when swept or one when the plain shell keeps it a flat
+    // ring (bodies of only planes, cylinders and cones).
     let fixtures = [
-        ("cylinder", revolve(vec![line((20.0, 0.0), (20.0, 40.0))]), 40.0, 1),
-        ("frustum", revolve(vec![line((20.0, 0.0), (12.0, 40.0))]), 40.0, 1),
-        ("spline vase", spline, 70.0, 1),
-        ("arc vase", arcs, 70.0, 2),
+        ("cylinder", revolve(vec![line((20.0, 0.0), (20.0, 40.0))]), 40.0, 1, 1),
+        ("frustum", revolve(vec![line((20.0, 0.0), (12.0, 40.0))]), 40.0, 1, 1),
+        ("spline vase", spline, 70.0, 1, 3),
+        ("arc vase", arcs, 70.0, 2, 3),
         // Too wavy for one Bézier inside: its pieces are swept as one curve.
-        ("wavy wall", revolve(vec![wavy]), 70.0, 1),
-        ("sharp transition", revolve(vec![line((20.0, 0.0), (26.0, 30.0)), line((26.0, 30.0), (15.0, 60.0))]), 60.0, 2),
+        ("wavy wall", revolve(vec![wavy]), 70.0, 1, 3),
+        ("sharp transition", revolve(vec![line((20.0, 0.0), (26.0, 30.0)), line((26.0, 30.0), (15.0, 60.0))]), 60.0, 2, 1),
     ];
-    for (name, body, top, walls) in fixtures {
+    for (name, body, top, walls, rim) in fixtures {
         for t in [0.5, 2.0] {
             let s = shell(&body, &[Vec3::new(3.0, 3.0, top)], t).unwrap_or_else(|e| panic!("{name}, t {t}: {e}"));
             assert!(s.validity().is_empty(), "{name}, t {t}: {:?}", s.validity());
-            assert_eq!(s.face_count(), 2 + 3 * (2 * walls + 1), "{name}, t {t}: {} faces from {}", s.face_count(), body.face_count());
+            assert_eq!(s.face_count(), 2 + 6 * walls + rim, "{name}, t {t}: {} faces from {}", s.face_count(), body.face_count());
         }
     }
 }
