@@ -35,6 +35,10 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         let tip = app.tr("ui.step_values_tip").to_string();
         let step = setting::step_values(app, ui).on_hover_text(tip);
         crate::scenario::publish_handle("prefs:step_values", step.rect.center());
+        let info = setting::selection_info(app, ui);
+        crate::scenario::publish_handle("prefs:selection_info", info.rect.center());
+        let esc = setting::sketch_double_escape_finishes(app, ui);
+        crate::scenario::publish_handle("prefs:sketch_double_escape_finishes", esc.rect.center());
     });
     ui_kit::settings_section(ui, "orientation", app.tr("prefs.orientation"), |ui| {
         ui.horizontal_wrapped(|ui| {

@@ -185,7 +185,7 @@ fn sketch_curve(ss: &solidcraft_doc::SolvedSketch, id: &str) -> Option<Item> {
         }
         _ => return None,
     };
-    let mut json = json!({"type": "sketch_curve", "id": id});
+    let mut json = json!({"type": "sketch_curve", "id": id, "curve": curve_kind(&shape)});
     let dir = match shape {
         Shape::Line { a, b } => {
             json["length_mm"] = json!(a.dist(b));
@@ -206,7 +206,17 @@ fn profile(ss: &solidcraft_doc::SolvedSketch, index: usize) -> Option<Item> {
     use solidcraft_geom::{Seg2, Vec2};
     let pr = ss.profiles.get(index)?;
     let outline: Vec<Vec3> = pr.region.outer.polyline(1e-3).iter().map(|p| ss.plane.to_world(*p)).collect();
-    let mut json = json!({"type": "profile", "area_mm2": pr.region.area()});
+    // Area is the outer loop less its holes; the perimeter runs round every loop, holes included.
+    let perimeter: f64 = pr.region.loops().flat_map(|l| l.segs.iter()).map(Seg2::length).sum();
+    let entities = pr.region.loops().map(|l| l.segs.len()).sum::<usize>();
+    let mut json = json!({
+        "type": "profile",
+        "area_mm2": pr.region.area(),
+        "perimeter_mm": perimeter,
+        "boundary_count": entities,
+        "holes": pr.region.holes.len(),
+        "closed": true,
+    });
     let normal = ss.plane.normal().unit()?;
     // Arcs about one centre merge (a circle is two halves); straight pieces stay as they are.
     let mut arcs: Vec<(Vec2, f64, f64)> = Vec::new();
@@ -293,6 +303,7 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
                 let mut json = json!({"type": "edge", "length_mm": len});
                 let shape = edge_round(b, &m, index, true).unwrap_or(Shape::Other);
                 add_round(&mut json, &shape);
+                json["curve"] = json!(curve_kind(&shape));
                 return Some(Item { geo: Geo::Points(points), dir: None, json, shape, slot: None });
             }
             let (a, z) = (*pts.first()?, *pts.last()?);
@@ -304,6 +315,7 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
                 None => edge_round(b, &m, index, false).unwrap_or(Shape::Other),
             };
             add_round(&mut json, &shape);
+            json["curve"] = json!(curve_kind(&shape));
             Some(Item { geo: Geo::Points(densify(pts)), dir: straight, json, shape, slot: None })
         }
         Sel::Face { body, index, .. } => {
@@ -315,6 +327,20 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
             let normals: Vec<UnitVec3> = tris.iter().filter_map(|[a, b, c]| (*b - *a).cross(*c - *a).unit()).collect();
             let planar = normals.first().copied().filter(|n0| normals.iter().all(|n| n.dot(*n0) > 1.0 - 1e-6));
             let mut json = json!({"type": "face", "area_mm2": area, "planar": planar.is_some()});
+            // The face's boundary: edges of the patch that are not shared between two of its own
+            // pieces (a split cylinder's seam), each counted once.
+            let boundary: Vec<&Vec<Vec3>> = m
+                .edges
+                .iter()
+                .zip(&m.edge_faces)
+                .filter(|(_, fs)| {
+                    let inside = fs.iter().filter(|f| patch.contains(&(**f as usize))).count();
+                    inside == 1
+                })
+                .map(|(e, _)| e)
+                .collect();
+            json["boundary_length_mm"] = json!(boundary.iter().map(|e| polyline_len(e)).sum::<f64>());
+            json["edge_count"] = json!(boundary.len());
             let verts: Vec<Vec3> = tris.iter().flat_map(|t| t.iter().copied()).collect();
             let surface = solidcraft_kernel::face_surface(&b.body, *index);
             json["surface"] = json!(match &surface {
@@ -357,8 +383,23 @@ fn describe(s: &Session, sel: &Sel) -> Option<Item> {
             let closed = crate::cmd::inspect::encloses_volume(&body.body);
             let m = body.mesh();
             let tris: Vec<[Vec3; 3]> = m.triangles.iter().filter_map(|t| m.tri(t)).collect();
-            let v = m.measure().volume;
-            plain(Geo::Tris(tris), None, json!({"type": "body", "name": name, "closed": closed, "volume_mm3": closed.then_some(v)}))
+            let measured = m.measure();
+            let v = measured.volume;
+            let bounds = m.bounds();
+            let size = bounds.max - bounds.min;
+            plain(
+                Geo::Tris(tris),
+                None,
+                json!({
+                    "type": "body",
+                    "name": name,
+                    "closed": closed,
+                    "volume_mm3": closed.then_some(v),
+                    "area_mm2": measured.area,
+                    // World-axis bounding box, not the body's own dimensions.
+                    "bounding_box_mm": [size.x, size.y, size.z],
+                }),
+            )
         }
         Sel::SketchCurve { id, sketch } => sketch_curve(sketch_of(s, &st, *sketch, |sk| sk.curve_index(id).is_some())?, id),
         Sel::ExternalSketchCurve { sketch, id } => sketch_curve(sketch_of(s, &st, Some(*sketch), |_| true)?, id),
@@ -543,7 +584,7 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
     let cmd = "inspect.measure";
     let list = items.as_array().ok_or_else(|| bad(cmd, "`items` must be a list of selections"))?;
     if list.is_empty() || list.len() > 1000 {
-        return Err(bad(cmd, "measure one or two items"));
+        return Err(bad(cmd, "measure between 1 and 1000 items"));
     }
     let st = s.world_state();
     let mut sels = Vec::new();
@@ -560,9 +601,9 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
         if !duplicate {
             sels.push(sel);
         }
-        if sels.len() > 2 {
-            return Err(bad(cmd, "measure one or two items"));
-        }
+    }
+    if sels.len() > 2 {
+        return aggregate(s, &sels);
     }
     let mut described = Vec::new();
     for x in &sels {
@@ -602,6 +643,18 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
         {
             max = Some(exact);
         }
+        // Two straight edges: the exact closest points of the two bounded segments (zero
+        // where they meet), and for parallel ones the gap between their supporting lines.
+        let mut near = near;
+        if let (Shape::Line { a: a0, b: a1 }, Shape::Line { a: b0, b: b1 }) = (a.shape, b.shape) {
+            let (p, q) = segment_closest(a0, a1, b0, b1);
+            near = Some((p, q));
+            min = Some(p.dist(q));
+            if let Some(gap) = parallel_gap(a0, a1, b0, b1) {
+                out["line_separation_mm"] = json!(gap);
+                out["parallel"] = json!(true);
+            }
+        }
         if let (Some((p, q)), Some(d)) = (near, min) {
             out["distance_mm"] = json!(d);
             out["from"] = json!(p);
@@ -627,6 +680,106 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
             let cos = if both_faces { da.dot(db) } else { corner_cos(a.shape, b.shape).unwrap_or_else(|| da.dot(db).abs()) };
             out["angle_deg"] = json!(cos.clamp(-1.0, 1.0).acos().to_degrees());
         }
+    }
+    Ok(out)
+}
+
+/// What kind of curve an edge is: `line`, `circle`, `arc` or `curve` (anything else).
+fn curve_kind(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Line { .. } => "line",
+        Shape::Round { .. } if shape.full() => "circle",
+        Shape::Round { .. } => "arc",
+        _ => "curve",
+    }
+}
+
+/// The closest points of segments `a0`-`a1` and `b0`-`b1` (exact, clamped to both ends).
+pub(crate) fn segment_closest(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
+    let (d1, d2, r) = (a1 - a0, b1 - b0, a0 - b0);
+    let (aa, ee, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let eps = 1e-18;
+    let (s, t) = if aa <= eps && ee <= eps {
+        (0.0, 0.0)
+    } else if aa <= eps {
+        (0.0, (f / ee).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(r);
+        if ee <= eps {
+            ((-c / aa).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = d1.dot(d2);
+            let denom = aa * ee - b * b;
+            let mut s = if denom > eps * aa * ee { ((b * f - c * ee) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            let mut t = (b * s + f) / ee;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / aa).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / aa).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    (a0 + d1 * s, b0 + d2 * t)
+}
+
+/// For parallel straight edges, the distance between the infinite lines through them.
+fn parallel_gap(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> Option<f64> {
+    let (da, db) = ((a1 - a0).normalized()?, (b1 - b0).normalized()?);
+    if da.cross(db).len() > 1e-9 {
+        return None;
+    }
+    let w = b0 - a0;
+    Some((w - da * w.dot(da)).len())
+}
+
+/// Several items: how many of each kind, and totals that mean something for them (edge lengths,
+/// face areas, body volumes). Duplicates are already gone, so a shared edge counts once. No
+/// distance or angle: those belong to a pair, not to the whole selection.
+fn aggregate(s: &Session, sels: &[Sel]) -> Result<Value> {
+    let cmd = "inspect.measure";
+    let (mut edges, mut faces, mut bodies, mut other) = (0usize, 0usize, 0usize, 0usize);
+    let (mut length, mut area, mut volume, mut open_body) = (0.0f64, 0.0f64, 0.0f64, false);
+    for sel in sels {
+        let item =
+            describe(s, sel).ok_or_else(|| bad(cmd, "an item can't be measured (pick vertices, edges, faces, bodies, sketch curves or profiles)"))?;
+        match item.json.get("type").and_then(Value::as_str) {
+            Some("edge" | "sketch_curve") => {
+                edges += 1;
+                length += item.json.get("length_mm").and_then(Value::as_f64).unwrap_or(0.0);
+            }
+            Some("face" | "profile") => {
+                faces += 1;
+                area += item.json.get("area_mm2").and_then(Value::as_f64).unwrap_or(0.0);
+            }
+            Some("body") => {
+                bodies += 1;
+                match item.json.get("volume_mm3").and_then(Value::as_f64) {
+                    Some(v) => volume += v,
+                    None => open_body = true,
+                }
+            }
+            _ => other += 1,
+        }
+    }
+    let mut out = json!({
+        "count": sels.len(),
+        "edges": edges,
+        "faces": faces,
+        "bodies": bodies,
+        "other": other,
+        "aggregate": true,
+    });
+    if edges > 0 {
+        out["total_length_mm"] = json!(length);
+    }
+    if faces > 0 {
+        out["total_area_mm2"] = json!(area);
+    }
+    if bodies > 0 && !open_body {
+        out["total_volume_mm3"] = json!(volume);
     }
     Ok(out)
 }

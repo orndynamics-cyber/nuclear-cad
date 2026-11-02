@@ -502,13 +502,18 @@ fn releases_under_either_owner_are_accepted() {
         )
         .unwrap()
     };
-    for owner in ["orndynamics-cyber/nuclear-cad"] {
-        let r = parse(owner);
-        assert_eq!(r.page, format!("https://github.com/{owner}/releases/tag/v1.0.0"));
-        assert_eq!(r.assets.len(), 1, "{owner}");
-    }
+    let owner = "orndynamics-cyber/nuclear-cad";
+    let r = parse(owner);
+    assert_eq!(r.page, format!("https://github.com/{owner}/releases/tag/v1.0.0"));
+    assert_eq!(r.assets.len(), 1, "{owner}");
     // Any other owner, repository, host or scheme is dropped.
-    for owner in ["evil/nuclear-cad", "orndynamics-cyber/nuclear-cad-evil", "orndynamics-cyber.evil/nuclear-cad", "tangency-labs/solidcraft", "bherbruck/solidcraft"] {
+    for owner in [
+        "evil/nuclear-cad",
+        "orndynamics-cyber/nuclear-cad-evil",
+        "orndynamics-cyber.evil/nuclear-cad",
+        "tangency-labs/solidcraft",
+        "bherbruck/solidcraft",
+    ] {
         let r = parse(owner);
         assert_eq!(r.page, RELEASES_PAGE, "{owner}");
         assert!(r.assets.is_empty(), "{owner}");

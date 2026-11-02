@@ -248,6 +248,10 @@ crate::dialog_descriptor::dialog_descriptors! {
                 suggested: Option<String>,
                 /// The picks used for the suggestion, so an unchanged dialog does no geometry work.
                 of: Vec<Sel>,
+                /// Custom mode: the thread's own form instead of a standard designation.
+                custom: Option<crate::dialogs_thread::CustomThread>,
+                /// Where the thread starts, from the face's end nearest the pick ("" = at the end).
+                offset: String,
             },
             /// A rib (one wall along open curves) or a web (a wall per curve).
             Rib {
@@ -897,6 +901,8 @@ impl Dialog {
                     handedness: ThreadHandedness::Right,
                     suggested: None,
                     of: Vec::new(),
+                    custom: None,
+                    offset: String::new(),
                 },
                 vec![SelInput::new("Cylindrical face", FACES, false)],
             ),
@@ -4452,13 +4458,18 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
             need(0, "faces")?;
             ("solid.offset_face", json!({"faces": face_points(0)}))
         }
-        Kind::Thread { designation, length, suggested, handedness, .. } => {
+        Kind::Thread { designation, length, suggested, handedness, custom, offset, .. } => {
             need(0, "a cylindrical face")?;
             let mut p = json!({"face": face_points(0).into_iter().next().unwrap_or(Value::Null)});
-            if !designation.trim().is_empty() && suggested.as_deref() != Some(designation.as_str()) {
-                p["designation"] = json!(designation.trim());
+            match custom {
+                Some(c) => c.apply(&mut p, &s.doc)?,
+                None => {
+                    if !designation.trim().is_empty() && suggested.as_deref() != Some(designation.as_str()) {
+                        p["designation"] = json!(designation.trim());
+                    }
+                }
             }
-            put(&mut p, &[("length", length)]);
+            put(&mut p, &[("length", length), ("offset", offset)]);
             if !handedness.is_right() {
                 p["handedness"] = json!(handedness);
             }
@@ -6039,7 +6050,7 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
             }
             d
         }
-        FeatureKind::Thread { face, designation, length, modeled, handedness } => {
+        FeatureKind::Thread { face, designation, length, modeled, handedness, form, starts, offset } => {
             let mut d = start("solid.thread")?;
             if *modeled {
                 d.extra.insert("modeled".into(), json!(true));
@@ -6050,6 +6061,8 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
                 handedness: *handedness,
                 suggested: None,
                 of: Vec::new(),
+                custom: form.as_ref().map(|f| crate::dialogs_thread::CustomThread::restore(f, *starts)),
+                offset: offset.as_deref().map(str::to_string).unwrap_or_default(),
             };
             if let Some(inp) = d.inputs.first_mut() {
                 inp.items = face_sel(s, face.0).into_iter().collect();

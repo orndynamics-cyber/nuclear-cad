@@ -963,6 +963,14 @@ preference_settings! {
     /// Up/Down and the wheel over a focused value field step its plain number (`value_step`,
     /// #2320). Off by default: the keys move the text cursor and the wheel scrolls, as before.
     step_values: bool = false, PAGE_DESIGN => check_id("ui.step_values");
+    /// The selection info panel in the view's corner (`selection_info`): what is selected, its
+    /// sizes, and distances and angles between two items. On by default in Nuclear.
+    selection_info: bool = true, PAGE_DESIGN => check("Selection info panel", "A small panel in the view's corner describes the selection: lengths, areas, volumes, and the distance and angle between two items.");
+    /// The panel folded to its title (a click on the title).
+    selection_info_collapsed: bool = false, PAGE_DESIGN;
+    /// Two quick presses of Esc in a sketch finish it (the SolidCraft behaviour). Off by default
+    /// in Nuclear: Esc only cancels the current step and Finish Sketch leaves the sketch.
+    sketch_double_escape_finishes: bool = false, PAGE_DESIGN => check("Double Esc finishes a sketch", "Two quick presses of Esc with nothing left to cancel finish the sketch. Off: Esc never leaves a sketch; use Finish Sketch.");
     /// A design coming back to its tab reads again the linked designs whose files changed since
     /// it last read them. Off: they wait for Update Links, as before.
     update_changed_links: bool = true, PAGE_DESIGN => check_id("settings.update_changed_links");

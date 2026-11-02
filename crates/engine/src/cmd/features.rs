@@ -128,7 +128,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("solid.thread", "Thread", thread)
         .at("SOLID", "CREATE")
         .icon("thread")
-        .params("face: [x,y,z] on a cylindrical face; designation?: ISO metric (\"M8\", \"M8x1\"; default: the size that fits); length?: expr (default: the whole face); handedness?: right|left (default right); modeled?: bool (default false). Cosmetic: the model is unchanged, model.threads lists it. Modeled: cuts the thread profile into the body; a shaft thicker than the thread is first turned down to its major diameter over the threaded length"),
+        .params("face: [x,y,z] on a cylindrical face; designation?: ISO metric (\"M8\", \"M8x1\"; default: the size that fits) or a catalogued Unified size (\"1/4-20 UNC\", \"#10-32 UNF\"); form?: {major: expr, pitch: expr, angle?: expr (default 60 deg), depth?: expr (default 5/8 of the sharp-V height), root?: expr (root flat, default pitch/4), clearance?: expr (radial, default 0)} for a custom thread instead of a designation; starts?: 1-16 (lead = pitch x starts); offset?: expr (start offset from the face end nearest `face`); length?: expr (default: the whole face after the offset); handedness?: right|left (default right); modeled?: bool (default false). Cosmetic: the model is unchanged, model.threads lists it. Modeled: cuts the thread profile into the body; a shaft thicker than the thread is first turned down to its major diameter over the threaded length"),
     CommandSpec::new("solid.shell", "Shell", shell)
         .at("SOLID", "MODIFY")
         .icon("shell")
@@ -810,7 +810,21 @@ fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, world: bool) ->
     let fname = s.doc.feature(id).map(|f| f.name.clone()).unwrap_or_default();
     // A warning (a Boolean that needed a retry, a reference found again elsewhere) is part of
     // the reply: a script or an agent sees it without asking the timeline (#616).
-    let warning = r.as_ref().and_then(|r| r.warning.clone());
+    let mut warning = r.as_ref().and_then(|r| r.warning.clone());
+    // An extruded cut that removes nothing from any body is usually a mistake (a sketch beside
+    // the part, the wrong direction). It is kept, as a cut whose material is already gone is
+    // (sheet metal, repeated cuts), but the reply says so instead of reporting a silent success.
+    if matches!(s.doc.feature(id).map(|f| &f.kind), Some(FeatureKind::Extrude { operation: solidcraft_doc::Operation::Cut, .. }))
+        && changed.is_empty()
+        && removed.is_empty()
+        && created.is_empty()
+    {
+        let note = "the cut removed nothing: it does not reach any body's material (check the sketch's position, the direction and the distance)";
+        warning = Some(match warning {
+            Some(w) => format!("{w}; {note}"),
+            None => note.to_string(),
+        });
+    }
     let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
     let reply = FeatureResult {
         feature: id,
@@ -2950,23 +2964,58 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(|v| vec3(v).or_else(|| v.get("point").and_then(vec3)))
         .ok_or_else(|| bad(cmd, "`face` must be a point [x, y, z] on a cylindrical face"))?;
     let designation = str_(p, "designation").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let form = match p.get("form").filter(|v| !v.is_null()) {
+        None => None,
+        Some(f) => {
+            if designation.is_some() {
+                return Err(bad(cmd, "give either a standard `designation` or a custom `form`, not both"));
+            }
+            let major = expr(f, "major").ok_or_else(|| bad(cmd, "a custom `form` needs `major` (the major diameter)"))?;
+            let pitch = expr(f, "pitch").ok_or_else(|| bad(cmd, "a custom `form` needs `pitch`"))?;
+            check_expr(s, &major, Kind::Length, cmd, "major")?;
+            check_expr(s, &pitch, Kind::Length, cmd, "pitch")?;
+            let angle = expr(f, "angle");
+            if let Some(a) = &angle {
+                check_expr(s, a, Kind::Angle, cmd, "angle")?;
+            }
+            let mut lengths = Vec::new();
+            for key in ["depth", "root", "clearance"] {
+                let e = expr(f, key);
+                if let Some(x) = &e {
+                    check_expr(s, x, Kind::Length, cmd, key)?;
+                }
+                lengths.push(e);
+            }
+            let [depth, root, clearance]: [Option<solidcraft_doc::Expr>; 3] = lengths.try_into().map_err(|_| bad(cmd, "custom thread form"))?;
+            Some(solidcraft_doc::ThreadForm { major, pitch, angle, depth, root, clearance })
+        }
+    };
     if let Some(t) = &designation
-        && solidcraft_doc::parse_metric_thread(t).is_none()
+        && solidcraft_doc::parse_thread_designation(t).is_none()
     {
-        return Err(bad(cmd, unknown_metric_thread(t, "M8 or M8x1")));
+        return Err(bad(cmd, unknown_metric_thread(t, "M8 or M8x1, or a catalogued UNC/UNF size like 1/4-20 UNC")));
     }
     let length = expr(p, "length");
     if let Some(l) = &length {
         check_expr(s, l, Kind::Length, cmd, "length")?;
     }
+    let offset = expr(p, "offset");
+    if let Some(o) = &offset {
+        check_expr(s, o, Kind::Length, cmd, "offset")?;
+    }
+    let starts = match p.get("starts") {
+        None => 1,
+        Some(v) => v.as_u64().filter(|n| (1..=16).contains(n)).ok_or_else(|| bad(cmd, "`starts` must be a whole number from 1 to 16"))? as u32,
+    };
     let modeled = p.get("modeled").and_then(Value::as_bool).unwrap_or(false);
     if designation.is_none()
+        && form.is_none()
         && let Some(msg) = beyond_coarse_range(&s.model.state(), face)
     {
         return Err(bad(cmd, msg));
     }
     let handedness = thread_handedness(p, cmd)?;
-    let v = add_feature(s, p, FeatureKind::Thread { face: FacePick(face), designation, length, modeled, handedness })?;
+    let v = add_feature(s, p, FeatureKind::Thread { face: FacePick(face), designation, length, modeled, handedness, form, starts, offset })?;
     let st = s.model.state();
     let t = v.get("feature").and_then(Value::as_u64).and_then(|id| st.threads.iter().find(|t| t.feature == id).cloned());
     Ok(json!({"feature": v.get("feature"), "name": v.get("name"), "thread": t}))

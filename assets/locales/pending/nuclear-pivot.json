@@ -1,0 +1,74 @@
+{
+  "ar": {
+    "move.pivot": "المحور",
+    "move.pivot_centre": "مركز الأجسام",
+    "move.pivot_hint": "تعيين المحور: اختر رأسًا أو حافة (منتصفها أو مركز الدائرة) أو وجهًا في خانة المحور. يتحرك المؤشر الثلاثي فقط؛ يبقى النموذج مكانه.",
+    "move.pivot_none": "حدد الأجسام أولًا",
+    "move.pivot_reset": "إعادة تعيين المحور",
+    "move.pivot_set": "محدد عند"
+  },
+  "en": {
+    "move.pivot": "Pivot",
+    "move.pivot_centre": "Bodies' centre",
+    "move.pivot_hint": "Set Pivot: pick a vertex, an edge (its middle, or a circle's centre) or a face in the Pivot box. Only the triad moves; the model stays where it is.",
+    "move.pivot_none": "Select bodies first",
+    "move.pivot_reset": "Reset Pivot",
+    "move.pivot_set": "Set at"
+  },
+  "en-GB": {
+    "move.pivot": "Pivot",
+    "move.pivot_centre": "Bodies' centre",
+    "move.pivot_hint": "Set Pivot: pick a vertex, an edge (its middle, or a circle's centre) or a face in the Pivot box. Only the triad moves; the model stays where it is.",
+    "move.pivot_none": "Select bodies first",
+    "move.pivot_reset": "Reset Pivot",
+    "move.pivot_set": "Set at"
+  },
+  "he": {
+    "move.pivot": "ציר",
+    "move.pivot_centre": "מרכז הגופים",
+    "move.pivot_hint": "קביעת ציר: בחרו קודקוד, קצה (אמצעו, או מרכז מעגל) או פאה בתיבת הציר. רק המשולש זז; המודל נשאר במקומו.",
+    "move.pivot_none": "בחרו גופים תחילה",
+    "move.pivot_reset": "איפוס הציר",
+    "move.pivot_set": "נקבע ב-"
+  },
+  "ja": {
+    "move.pivot": "ピボット",
+    "move.pivot_centre": "ボディの中心",
+    "move.pivot_hint": "ピボットの設定：ピボット欄で頂点、エッジ（中点、または円の中心）、面を選びます。動くのはトライアドだけで、モデルはそのままです。",
+    "move.pivot_none": "先にボディを選択してください",
+    "move.pivot_reset": "ピボットをリセット",
+    "move.pivot_set": "設定位置"
+  },
+  "pt-BR": {
+    "move.pivot": "Pivô",
+    "move.pivot_centre": "Centro dos corpos",
+    "move.pivot_hint": "Definir pivô: escolha um vértice, uma aresta (o meio, ou o centro de um círculo) ou uma face na caixa Pivô. Só a tríade se move; o modelo fica onde está.",
+    "move.pivot_none": "Selecione os corpos primeiro",
+    "move.pivot_reset": "Redefinir pivô",
+    "move.pivot_set": "Definido em"
+  },
+  "ru": {
+    "move.pivot": "Опорная точка",
+    "move.pivot_centre": "Центр тел",
+    "move.pivot_hint": "Задать опорную точку: выберите вершину, ребро (его середину или центр окружности) или грань в поле «Опорная точка». Перемещается только манипулятор, модель остаётся на месте.",
+    "move.pivot_none": "Сначала выберите тела",
+    "move.pivot_reset": "Сбросить опорную точку",
+    "move.pivot_set": "Задана в"
+  },
+  "vi": {
+    "move.pivot": "Tâm xoay",
+    "move.pivot_centre": "Tâm các khối",
+    "move.pivot_hint": "Đặt tâm xoay: chọn một đỉnh, một cạnh (trung điểm, hoặc tâm đường tròn) hoặc một mặt trong ô Tâm xoay. Chỉ bộ trục di chuyển; mô hình giữ nguyên.",
+    "move.pivot_none": "Hãy chọn khối trước",
+    "move.pivot_reset": "Đặt lại tâm xoay",
+    "move.pivot_set": "Đặt tại"
+  },
+  "zh": {
+    "move.pivot": "枢轴",
+    "move.pivot_centre": "实体中心",
+    "move.pivot_hint": "设置枢轴：在“枢轴”框中选择顶点、边（其中点或圆心）或面。只移动三轴操纵器，模型保持不动。",
+    "move.pivot_none": "请先选择实体",
+    "move.pivot_reset": "重置枢轴",
+    "move.pivot_set": "设置于"
+  }
+}

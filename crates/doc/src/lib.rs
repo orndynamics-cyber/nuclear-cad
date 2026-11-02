@@ -85,7 +85,7 @@ pub use eval::{
     sketch_hole_direction, sketch_line_plane, state_in_frame, state_in_frame_at, suggested_thread, tangent_face_chain, through_all_distance,
     world_state, world_state_reusing,
 };
-pub use eval::{EvalCache, KeptResults};
+pub use eval::{EvalCache, KeptResults, ThreadFormValues, parse_thread_designation, thread_face};
 pub use expr::Expr;
 pub use names::{BodyName, FeatureId, FeatureName, SketchId, copy_name};
 pub use params::{ParamRow, ParamUser, cycles};

@@ -127,6 +127,8 @@ fn a_second_escape_stays_in_the_sketch() {
     // Presses further apart than the double-press window.
     let pause = |h: &mut Harness| h.frames((crate::toolbar::ESCAPE_TWICE_S * 60.0) as usize + 6);
     let mut h = Harness::new();
+    // The SolidCraft double-Esc finish, kept behind its preference (off in Nuclear).
+    h.app.preferences.sketch_double_escape_finishes = true;
     h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
     let sketch = h.app.session.active_sketch;
     h.app.start("sketch.line");
@@ -386,4 +388,43 @@ fn the_kept_sketch_tab_sits_after_model_and_its_tools_start_a_sketch() {
     assert!(!info(&h, "sketch.line").enabled);
     h.app.start("sketch.line");
     assert!(h.app.dialog.is_none() && tool(&h).is_none());
+}
+
+/// Nuclear: Esc never leaves a sketch, however often or quickly it is pressed: during a line
+/// with an unfinished segment, a rectangle being placed, with a selection and idle. Each press
+/// cancels one level and the geometry already drawn stays. Finish Sketch leaves it.
+#[test]
+fn repeated_escape_never_leaves_the_sketch_and_keeps_its_geometry() {
+    let mut h = Harness::new();
+    assert!(!h.app.preferences.sketch_double_escape_finishes, "off by default");
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    let sketch = h.app.session.active_sketch;
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[40,30]})).unwrap();
+    let curves = |h: &Harness| h.app.session.doc.sketch(sketch.unwrap()).map(|k| k.curves.len()).unwrap_or(0);
+    let before = curves(&h);
+    // A line in progress: Line tool started, then a burst of quick Escapes.
+    h.app.start("sketch.line");
+    h.settle();
+    for _ in 0..6 {
+        press(&mut h, "Escape");
+        assert_eq!(h.app.session.active_sketch, sketch, "Esc must not leave the sketch");
+    }
+    assert!(tool(&h).is_none(), "the tool is put down");
+    // A rectangle being placed.
+    h.app.start("sketch.rectangle.two_point");
+    h.settle();
+    press(&mut h, "Escape");
+    press(&mut h, "Escape");
+    assert_eq!(h.app.session.active_sketch, sketch);
+    // A selection, then idle.
+    h.app.session.selection = vec![Sel::SketchCurve { id: "l1".into(), sketch: None }];
+    for _ in 0..4 {
+        press(&mut h, "Escape");
+    }
+    assert!(h.app.session.selection.is_empty(), "Esc clears the selection");
+    assert_eq!(h.app.session.active_sketch, sketch, "and still stays in the sketch");
+    assert_eq!(curves(&h), before, "committed geometry is kept");
+    // Finish Sketch is the way out.
+    h.app.run("sketch.finish", json!({})).unwrap();
+    assert!(h.app.session.active_sketch.is_none());
 }

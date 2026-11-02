@@ -30,6 +30,46 @@ impl ThreadHandedness {
     }
 }
 
+/// A custom thread form for the Thread feature (custom mode): a symmetric trapezoidal profile.
+/// Independent inputs are the major diameter, pitch, included angle, radial depth and root flat;
+/// the crest flat (`pitch - root - 2 depth tan(angle / 2)`) and minor diameter
+/// (`major - 2 depth`) are derived, so they can never disagree with the rest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, solidcraft_derive::Walk)]
+pub struct ThreadForm {
+    /// Major (nominal) diameter of the thread.
+    #[walk(length = "Major diameter")]
+    pub major: Expr,
+    /// Axial distance between neighbouring teeth.
+    #[walk(length = "Pitch")]
+    pub pitch: Expr,
+    /// Included flank angle; 60° when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[walk(angle = "Thread angle")]
+    pub angle: Option<Expr>,
+    /// Radial depth from the major diameter to the root; 5/8 of the sharp-V height when absent
+    /// (the ISO 68-1 basic depth for 60°).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[walk(length = "Thread depth")]
+    pub depth: Option<Expr>,
+    /// Flat at the root of the external thread (the groove's bottom); pitch / 4 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[walk(length = "Root flat")]
+    pub root: Option<Expr>,
+    /// Radial clearance: an external thread is cut this much smaller, an internal one this much
+    /// larger, than the nominal form; 0 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[walk(length = "Clearance")]
+    pub clearance: Option<Expr>,
+}
+
+fn one_start() -> u32 {
+    1
+}
+
+fn is_one_start(n: &u32) -> bool {
+    *n == 1
+}
+
 /// A named parameter. User parameters are created by the user; model parameters (`d1`, `d2`…)
 /// are created by dimensions and features.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -816,8 +856,9 @@ pub enum FeatureKind {
         references: Vec<HoleReference>,
     },
     /// A thread on a cylindrical face. Cosmetic by default (no geometry change; drawn and
-    /// exported as an annotation); `modeled` cuts the real helical ISO profile into the face.
-    /// `designation` is an ISO metric size such as "M8" or "M8x1".
+    /// exported as an annotation); `modeled` cuts the real helical profile into the face.
+    /// `designation` is an ISO metric size such as "M8" or "M8x1", or a catalogued Unified
+    /// size such as "1/4-20 UNC"; `form` is a custom profile instead.
     Thread {
         face: FacePick,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -830,6 +871,16 @@ pub enum FeatureKind {
         modeled: bool,
         #[serde(default, skip_serializing_if = "ThreadHandedness::is_right")]
         handedness: ThreadHandedness,
+        /// Custom mode: the thread's own form instead of a standard designation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        form: Option<ThreadForm>,
+        /// Number of starts; the lead is pitch × starts.
+        #[serde(default = "one_start", skip_serializing_if = "is_one_start")]
+        starts: u32,
+        /// Where the thread begins, measured from the face's end nearest `face`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Start offset")]
+        offset: Option<Expr>,
     },
     /// Ruled loft through profiles of several sketches, in order.
     Loft {

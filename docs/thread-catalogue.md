@@ -27,9 +27,13 @@ their saved diameter expressions. Custom metric dimensions remain editable, and
 Custom stays selected even when its current dimensions match a catalogue entry.
 
 Tapped holes create the physical pilot bore and cosmetic thread metadata. The
-separate Thread command and its automatic sizing remain ISO metric only; this
-catalogue does not enable modelled Unified or pipe threads. Rc, external R, NPT,
-thread classes, handedness and sealing behavior are outside this tranche.
+separate Thread command takes ISO metric sizes and the catalogued UNC and UNF
+sizes above (the same diameters and pitches), cosmetic or modelled, and a fully
+custom form (major diameter, pitch or TPI, flank angle, depth, root flat,
+clearance, starts). Its modelled form is the basic 60-degree profile shared by
+ISO 68-1 and Unified (depth 5H/8, crest P/8, root P/4), with flats rather than
+rounded roots; tolerance classes (6g/6H, 2A/2B) are not modelled. Pipe threads,
+Rc, external R, NPT and sealing behaviour are outside this tranche.
 No tapered thread is represented as a cylindrical hole.
 
 ## Parallel G/BSPP and Rp threads

@@ -722,3 +722,195 @@ fn fillet_beside_a_modelled_thread_finishes() {
     }
     assert!(faces > 1000, "the thread is faceted: {faces} faces");
 }
+
+// ---- Nuclear: custom, multi-start, Unified and offset threads ----
+
+/// The custom 60° form with its defaults is the ISO basic form: a custom Ø10 × 2 thread over
+/// 8 mm of a Ø10 shaft removes what the ISO profile removes, the rest of the shaft is untouched,
+/// and the design reopens with the same thread.
+#[test]
+fn custom_thread_with_explicit_pitch_and_length_is_cut_into_the_solid() {
+    use solidcraft_doc::Document;
+    let (d, p, len) = (10.0, 2.0, 8.0);
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": d / 2.0, "height": 20, "body_name": "Shaft"}));
+    let before = volume(&mut s, "Shaft");
+    // As a cosmetic thread first: it is listed under its custom name.
+    let out = run(&mut s, "solid.thread", json!({"face":[5,0,19],"form":{"major":"10 mm","pitch":"2 mm","angle":"60 deg"},"length":len}));
+    assert!(out["thread"]["designation"].as_str().unwrap().starts_with("Custom"), "{out}");
+    assert!((volume(&mut s, "Shaft") - before).abs() < 1e-9, "a cosmetic thread changes no geometry");
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "solid.thread", json!({"face":[5,0,19],"form":{"major":"10 mm","pitch":"2 mm","angle":"60 deg"},"length":len,"modeled":true}));
+    let state = s.model.state();
+    let body = state.body("Shaft").unwrap().body.clone();
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let depth = 5.0 / 8.0 * p / 2.0 / (PI / 6.0).tan();
+    let root = d / 2.0 - depth;
+    let want = per_turn(root, d / 2.0, |r| p / 4.0 + 2.0 * (r - root) * (PI / 6.0).tan()) * len / p;
+    let got = before - volume(&mut s, "Shaft");
+    assert!((got - want).abs() < want * 0.05, "removed {got}, custom 60° profile {want}");
+    // Below the threaded 8 mm (from the top end, picked at z = 19) the shaft is whole.
+    for i in 0..24 {
+        let a = 2.0 * PI * i as f64 / 24.0;
+        assert!(body.contains(Vec3::new(4.95 * a.cos(), 4.95 * a.sin(), 6.0)), "unthreaded part stays whole");
+    }
+    let reopened = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
+    let again = reopened.model.state();
+    let b2 = &again.body("Shaft").unwrap().body;
+    assert!((b2.tessellate(1e-3).unwrap().measure().volume - (before - got)).abs() < 1e-6, "reopens the same");
+    let solidcraft_doc::FeatureKind::Thread { form: Some(form), .. } = &reopened.doc.features.last().unwrap().kind else {
+        panic!("custom form saved")
+    };
+    assert_eq!(form.pitch.as_str(), "2 mm");
+}
+
+/// Two starts: lead = 2 × pitch, the same groove volume as one start of that pitch, but a
+/// different helix; the starts survive save and reopen.
+#[test]
+fn a_two_start_thread_has_twice_the_lead_and_reopens() {
+    use solidcraft_doc::Document;
+    let solid = |starts: u32| {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 12, "body_name": "Shaft"}));
+        let before = volume(&mut s, "Shaft");
+        run(&mut s, "solid.thread", json!({"face":[5,0,11],"form":{"major":"10 mm","pitch":"1.5 mm"},"starts":starts,"length":6,"modeled":true}));
+        let removed = before - volume(&mut s, "Shaft");
+        (s, removed)
+    };
+    let (one, v1) = solid(1);
+    let (two, v2) = solid(2);
+    assert!((v1 - v2).abs() < v1 * 0.03, "same groove volume: {v1} / {v2}");
+    let (b1, b2) = (one.model.state().body("Shaft").unwrap().body.clone(), two.model.state().body("Shaft").unwrap().body.clone());
+    assert!(b2.validity().is_empty(), "{:?}", b2.validity());
+    let mut different = 0;
+    for z in [7.0, 8.0, 9.0, 10.0] {
+        for i in 0..36 {
+            let a = 2.0 * PI * (i as f64 + 0.3) / 36.0;
+            let q = Vec3::new(4.6 * a.cos(), 4.6 * a.sin(), z);
+            different += usize::from(b1.contains(q) != b2.contains(q));
+        }
+    }
+    assert!(different > 10, "a second start changes the real helix: {different}");
+    let reopened = Session::new(Document::from_json(&two.doc.to_json()).unwrap());
+    assert!(matches!(reopened.doc.features.last().unwrap().kind, solidcraft_doc::FeatureKind::Thread { starts: 2, .. }));
+}
+
+/// An internal custom thread in a hole between its minor and major diameters, and a modelled
+/// Unified 1/4-20 UNC external thread, are both cut into valid solids.
+#[test]
+fn internal_custom_and_unified_external_threads_are_modelled() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 9, "height": 10, "body_name": "Nut"}));
+    run(&mut s, "solid.hole", json!({"position":[0,0,10],"diameter":8.5}));
+    let before = volume(&mut s, "Nut");
+    assert!(solidcraft_doc::thread_face(&s.model.state(), Vec3::new(4.25, 0.0, 5.0)).unwrap().0, "the hole is internal");
+    run(&mut s, "solid.thread", json!({"face":[4.25,0,5],"form":{"major":"10 mm","pitch":"1.5 mm"},"modeled":true}));
+    let body = s.model.state().body("Nut").unwrap().body.clone();
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert!(before - volume(&mut s, "Nut") > 10.0, "the internal thread removes material from the wall");
+
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 3.175, "height": 10, "body_name": "Bolt"}));
+    let before = volume(&mut s, "Bolt");
+    let out = run(&mut s, "solid.thread", json!({"face":[3.175,0,9],"designation":"1/4-20 unc","length":6}));
+    assert_eq!(out["thread"]["designation"], json!("1/4-20 UNC"));
+    assert!((out["thread"]["pitch"].as_f64().unwrap() - 1.27).abs() < 1e-12, "25.4 / 20 exactly");
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "solid.thread", json!({"face":[3.175,0,9],"designation":"1/4-20 unc","length":6,"modeled":true}));
+    let body = s.model.state().body("Bolt").unwrap().body.clone();
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let (d, p) = (6.35, 1.27);
+    let root = d / 2.0 - 5.0 * p * 3f64.sqrt() / 16.0;
+    let want = per_turn(root, d / 2.0, |r| p / 4.0 + 2.0 * (r - root) * (PI / 6.0).tan()) * 6.0 / p;
+    let got = before - volume(&mut s, "Bolt");
+    assert!((got - want).abs() < want * 0.05, "UNC basic profile: removed {got}, expected {want}");
+}
+
+/// Full length is the face's axial extent, also on a turned and moved body, and it follows the
+/// face when its height parameter changes; a start offset moves the start along the axis.
+#[test]
+fn full_face_length_follows_the_face_on_a_transformed_body() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "h", "expression": "20 mm"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 4, "height": "h", "body_name": "Shaft"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Shaft"], "axis": [1, 2, 0.5], "angle": "33 deg"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Shaft"], "translate": [12, 7, -4]}));
+    // The side face's point (4, 0, 10), carried by the same turn (about the world origin) and move.
+    let (k, o) = (Vec3::new(1.0, 2.0, 0.5).normalized().unwrap(), Vec3::new(0.0, 0.0, 0.0));
+    let (c, sn) = (33f64.to_radians().cos(), 33f64.to_radians().sin());
+    let v = Vec3::new(4.0, 0.0, 10.0) - o;
+    let turned = v * c + k.cross(v) * sn + k * (k.dot(v) * (1.0 - c)) + o;
+    let at = turned + Vec3::new(12.0, 7.0, -4.0);
+    let at = json!([at.x, at.y, at.z]);
+    run(&mut s, "solid.thread", json!({"face": at, "designation": "M8"}));
+    let t = s.model.state().threads[0].clone();
+    assert!((t.end - t.start - 20.0).abs() < 1e-6, "full axial length, not circumference: {}", t.end - t.start);
+    run(&mut s, "parameters.change", json!({"name": "h", "expression": "30 mm"}));
+    let t = s.model.state().threads[0].clone();
+    assert!((t.end - t.start - 30.0).abs() < 1e-6, "follows the face: {}", t.end - t.start);
+    run(&mut s, "edit.undo", json!({}));
+    let id = s.doc.features.last().unwrap().id;
+    let mut edited = s.doc.feature(id).unwrap().kind.clone();
+    if let solidcraft_doc::FeatureKind::Thread { offset, length, .. } = &mut edited {
+        *offset = Some(solidcraft_doc::Expr::new("3 mm"));
+        *length = Some(solidcraft_doc::Expr::new("5 mm"));
+    }
+    let mut doc = (*s.doc).clone();
+    if let Some(f) = doc.features.iter_mut().find(|f| f.id == id) {
+        f.kind = edited;
+    }
+    let reopened = Session::new(doc);
+    let t = reopened.model.state().threads[0].clone();
+    assert!((t.end - t.start - 5.0).abs() < 1e-6, "{t:?}");
+}
+
+/// Impossible settings are refused with the reason and leave the design exactly as it was.
+#[test]
+fn impossible_custom_threads_are_refused_without_changing_the_part() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 10, "body_name": "Shaft"}));
+    let before = s.doc.to_json();
+    let undo = s.undo.len();
+    for (params, says) in [
+        (json!({"form":{"major":"10 mm","pitch":"1 mm","depth":"2 mm"},"modeled":true}), "overlap"),
+        (json!({"form":{"major":"10 mm","pitch":"2 mm","angle":"150 deg"}}), "between 10° and 120°"),
+        (json!({"form":{"major":"10 mm","pitch":"0 mm"}}), "pitch"),
+        (json!({"form":{"major":"10 mm","pitch":"1 mm","root":"1 mm"}}), "root flat"),
+        (json!({"form":{"major":"10 mm","pitch":"1 mm"},"starts":0}), "starts"),
+        (json!({"form":{"major":"10 mm","pitch":"1 mm"},"starts":17}), "starts"),
+        (json!({"form":{"major":"10 mm","pitch":"1 mm","angle":"5 mm"}}), "angle"),
+        (json!({"designation":"M10","form":{"major":"10 mm","pitch":"1 mm"}}), "not both"),
+        (json!({"designation":"G 1/4"}), "unknown thread"),
+        (json!({"designation":"M10","offset":"10 mm"}), "start offset"),
+        (json!({"designation":"M20","modeled":true}), "does not fit"),
+    ] {
+        let mut p = params.clone();
+        p["face"] = json!([5, 0, 9]);
+        let err = s.execute("solid.thread", &p).unwrap_err().to_string();
+        assert!(err.contains(says), "{params}: {err}");
+        assert_eq!(s.doc.to_json(), before, "{params} must not change the design");
+        assert_eq!(s.undo.len(), undo);
+    }
+}
+
+/// A modelled thread is in the exported geometry: the STEP file read back has the threaded
+/// volume, not the plain cylinder's.
+#[test]
+fn an_exported_modelled_thread_keeps_its_groove() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 4, "height": 10, "body_name": "Shaft"}));
+    let plain = volume(&mut s, "Shaft");
+    run(&mut s, "solid.thread", json!({"face":[4,0,9],"designation":"M8","length":6,"modeled":true}));
+    let threaded = volume(&mut s, "Shaft");
+    assert!(plain - threaded > 10.0);
+    let dir = std::env::temp_dir().join(format!("nuclear-thread-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let step = dir.join("thread.step");
+    run(&mut s, "file.export", json!({"path": step.to_string_lossy()}));
+    let mut back = Session::default();
+    run(&mut back, "doc.open", json!({"path": step.to_string_lossy()}));
+    let st = back.world_state();
+    let v: f64 = st.bodies.iter().map(|b| b.body.tessellate(1e-3).unwrap().measure().volume).sum();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!((v - threaded).abs() < (plain - threaded) * 0.05, "STEP keeps the groove: {v} vs threaded {threaded}, plain {plain}");
+}

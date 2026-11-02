@@ -778,13 +778,39 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
             enter |= expr_row(ui, "Distance", distance);
             ui_kit::text(ui, crate::i18n::tr("nuclear.move_edge.hint"), ui_kit::Text::Hint("move_edge:hint"));
         }
-        Kind::Thread { designation, length, suggested, of, handedness } => {
+        Kind::Thread { designation, length, suggested, of, handedness, custom, offset } => {
             let mut full = length.trim().is_empty();
             let was_full = full;
             let mut modeled = d.extra.get("modeled").and_then(Value::as_bool).unwrap_or(false);
             let before = modeled;
-            let (submitted, reset) = crate::dialogs_thread::rows(ui, designation, suggested, &mut modeled, &mut full);
+            // Which face, and whether it is a hole or a shaft: the thread follows it.
+            let point = d.inputs.first().and_then(|i| i.items.first()).and_then(|sel| match sel {
+                Sel::Face { point, .. } => Some(*point),
+                _ => None,
+            });
+            crate::dialogs_thread::face_row(ui, &app.session.world_state(), point);
+            let mut mode = usize::from(custom.is_some());
+            form_row(ui, "thread.mode", |ui| combo(ui, "thread_mode", &["thread.standard", "thread.custom"], &mut mode));
+            if mode == 1 && custom.is_none() {
+                let from = if designation.trim().is_empty() { suggested.clone().unwrap_or_default() } else { designation.clone() };
+                *custom = Some(crate::dialogs_thread::CustomThread::from_designation(&from));
+            } else if mode == 0 && custom.is_some() {
+                *custom = None;
+            }
+            let (submitted, reset) = match custom {
+                Some(c) => {
+                    crate::ui_kit::section(ui, "thread_options", "Options", true, |ui| {
+                        crate::ui_kit::checkbox_grid(ui, &mut [("Modeled", &mut modeled), ("Full Length", &mut full)], 2);
+                    });
+                    (crate::dialogs_thread::custom_rows(ui, &app.session.doc, c), false)
+                }
+                None => crate::dialogs_thread::rows(ui, designation, suggested, &mut modeled, &mut full),
+            };
+            if !modeled {
+                ui_kit::text(ui, tr("thread.cosmetic_note"), ui_kit::Text::Hint("thread:cosmetic_note"));
+            }
             crate::dialogs_thread::handedness_row(ui, handedness, "thread_handedness");
+            enter |= expr_row(ui, "thread.start_offset", offset);
             if modeled != before {
                 d.extra.insert("modeled".into(), json!(modeled));
             }
@@ -809,8 +835,12 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
             });
         }
         k @ Kind::Move { .. } => {
+            let free = matches!(k, Kind::Move { mode: crate::dialogs_move::FREE, .. });
             enter |= crate::dialogs_move::rows(ui, k);
             extra_options(ui, "move_options", &mut d.extra, &[("Create Copy", "copy")]);
+            if free {
+                crate::dialogs_move::pivot_row(app, d, ui);
+            }
         }
         Kind::Primitive { cmd, fields, operation, at, .. } => {
             let from_sketch = *cmd == "solid.coil" && d.inputs.first().is_some_and(|i| i.accept & selection::PROFILES != 0 && !i.items.is_empty());

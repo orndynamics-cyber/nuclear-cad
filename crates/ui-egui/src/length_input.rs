@@ -112,7 +112,14 @@ pub(crate) fn fields<'a>(doc: &Document, kind: &'a mut crate::dialogs::Kind) -> 
         D::OffsetPlane { offset } | D::Section { offset, .. } => vec![offset],
         D::OffsetFaces { distance } | D::MoveEdge { distance, .. } => vec![distance],
         D::MeshConvert { tolerance } => vec![tolerance],
-        D::Thread { length, .. } | D::Emboss { depth: length, .. } => vec![length],
+        D::Thread { length, offset, custom, .. } => {
+            let mut v = vec![length, offset];
+            if let Some(c) = custom {
+                v.extend(c.lengths());
+            }
+            v
+        }
+        D::Emboss { depth: length, .. } => vec![length],
         D::Rib { thickness, depth, .. } => vec![thickness, depth],
         D::PathPattern { spacing, .. } => vec![spacing],
         D::Pipe { diameter, wall, .. } => vec![diameter, wall],

@@ -2613,7 +2613,10 @@ pub fn shortcuts(app: &mut SolveApp, ctx: &egui::Context) {
                 app.last_escape = Some(now);
                 // Not while a tool is still out (its first Esc only ended a chain): this press
                 // puts it down, and the next quick one finishes.
+                // Nuclear keeps the sketch open however often Esc is pressed: Finish Sketch
+                // leaves it. The old double-Esc finish stays behind a preference.
                 if again
+                    && app.preferences.sketch_double_escape_finishes
                     && app.tool.is_none()
                     && app.dialog.is_none()
                     && let Some(sketch) = app.session.active_sketch
@@ -2643,8 +2646,8 @@ pub fn shortcuts(app: &mut SolveApp, ctx: &egui::Context) {
                     app.tree.picked_joints.clear();
                     let _ = app.run("select.clear", json!({}));
                 }
-                // A single Esc with nothing left to cancel keeps the sketch open (#1804); a quick
-                // second press finishes it (above).
+                // Esc with nothing left to cancel keeps the sketch open (#1804); only with
+                // `sketch_double_escape_finishes` does a quick second press finish it (above).
             }
             Key::S if !mods.shift && !mods.alt => {
                 app.start("ui.palette");

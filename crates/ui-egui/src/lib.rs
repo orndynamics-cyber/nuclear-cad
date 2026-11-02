@@ -212,6 +212,7 @@ mod primitive_units_tests;
 pub mod recommend;
 pub mod recovery_ui;
 pub mod ref_images;
+mod relative_edit;
 mod render_ui;
 pub mod render_workspace;
 #[cfg(test)]
@@ -228,6 +229,7 @@ pub mod scenario;
 pub(crate) mod scene_palette;
 pub mod select_other;
 pub mod selection;
+mod selection_info;
 pub mod shell;
 #[cfg(test)]
 mod shell_face_sketch_ui_tests;

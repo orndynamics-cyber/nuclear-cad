@@ -359,6 +359,75 @@ pub struct ThreadInfo {
     pub end: f64,
 }
 
+/// The tooth form a modelled thread cuts: a symmetric trapezoid seen in an axial section.
+/// For the standard families (ISO 68-1 metric and Unified, whose basic profiles are the same
+/// 60° form) it is the basic profile: depth 5H/8, crest flat P/8, root flat P/4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreadFormValues {
+    /// Included flank angle, radians.
+    pub angle: f64,
+    /// Radial depth from the major diameter to the external thread's root.
+    pub depth: f64,
+    /// Flat at the external thread's root (the groove's bottom).
+    pub root: f64,
+    /// Flat at the external thread's crest (derived: pitch - root - 2 depth tan(angle / 2)).
+    pub crest: f64,
+    /// Radial clearance (external cut smaller, internal larger).
+    pub clearance: f64,
+    /// Number of starts; the lead is pitch × starts.
+    pub starts: u32,
+}
+
+impl ThreadFormValues {
+    /// The basic 60° form for this pitch (ISO 68-1; the Unified basic profile is the same).
+    pub fn basic(pitch: f64) -> Self {
+        let h = pitch * 3f64.sqrt() / 2.0;
+        Self { angle: std::f64::consts::PI / 3.0, depth: 5.0 * h / 8.0, root: pitch / 4.0, crest: pitch / 8.0, clearance: 0.0, starts: 1 }
+    }
+
+    /// A custom form, checked: every value finite, the angle between 10° and 120°, a depth
+    /// that leaves a crest (no overlapping flanks) and a root flat that fits the pitch.
+    pub fn custom(pitch: f64, angle: Option<f64>, depth: Option<f64>, root: Option<f64>, clearance: Option<f64>, starts: u32) -> Result<Self> {
+        if !(pitch.is_finite() && pitch > 1e-3) {
+            return Err(DocError::Invalid("the pitch must be a positive length (at least 0.001 mm)".into()));
+        }
+        let angle = angle.unwrap_or(std::f64::consts::PI / 3.0);
+        if !(angle.is_finite() && (10f64.to_radians()..=120f64.to_radians()).contains(&angle)) {
+            return Err(DocError::Invalid("the thread angle must be between 10° and 120°".into()));
+        }
+        let tan = (angle / 2.0).tan();
+        let sharp = pitch / 2.0 / tan;
+        let depth = depth.unwrap_or(sharp * 5.0 / 8.0);
+        let root = root.unwrap_or(pitch / 4.0);
+        let clearance = clearance.unwrap_or(0.0);
+        if !(depth.is_finite() && depth > 0.0) {
+            return Err(DocError::Invalid("the thread depth must be positive".into()));
+        }
+        if !(root.is_finite() && root >= 0.0 && root < pitch) {
+            return Err(DocError::Invalid("the root flat must be at least 0 and less than the pitch".into()));
+        }
+        if !(clearance.is_finite() && clearance >= 0.0 && clearance < depth) {
+            return Err(DocError::Invalid("the clearance must be at least 0 and less than the thread depth".into()));
+        }
+        if !(1..=16).contains(&starts) {
+            return Err(DocError::Invalid("a thread has 1 to 16 starts".into()));
+        }
+        let crest = pitch - root - 2.0 * depth * tan;
+        if crest < -1e-9 {
+            let most = (pitch - root) / (2.0 * tan);
+            return Err(DocError::Invalid(format!(
+                "a {} mm depth is too deep for a {} mm pitch at {}° with a {} mm root flat: the flanks would overlap; use at most {} mm",
+                show_mm(depth),
+                show_mm(pitch),
+                show_mm(angle.to_degrees()),
+                show_mm(root),
+                show_mm(most)
+            )));
+        }
+        Ok(Self { angle, depth, root, crest: crest.max(0.0), clearance, starts })
+    }
+}
+
 /// ISO metric coarse threads: (nominal diameter, pitch).
 const ISO_COARSE: [(f64, f64); 22] = [
     (1.6, 0.35),
@@ -429,6 +498,55 @@ pub fn suggested_thread(st: &ModelState, p: Vec3) -> Result<String> {
     thread_on(st, 0, p, None, None, false, crate::ThreadHandedness::Right).map(|t| t.designation)
 }
 
+/// The cylindrical face a Thread feature at `p` would use: whether it is internal (a hole) or
+/// external (a shaft), its diameter and its usable axial length. Changes nothing.
+pub fn thread_face(st: &ModelState, p: Vec3) -> Result<(bool, f64, f64)> {
+    let cyl = st
+        .bodies
+        .iter()
+        .filter_map(|b| kernel::cylinder_face_at(&b.body, p))
+        .min_by(|a, b| {
+            let dist = |c: &kernel::CylinderFace| ((p - c.axis_point - c.axis * (p - c.axis_point).dot(c.axis)).len() - c.radius).abs();
+            dist(a).total_cmp(&dist(b))
+        })
+        .ok_or_else(|| DocError::Invalid("no cylindrical face there to thread".into()))?;
+    Ok((cyl.internal, 2.0 * cyl.radius, cyl.end - cyl.start))
+}
+
+/// A standard Thread designation: ISO metric (`M8`, `M8x1`) or a catalogued Unified size
+/// (`1/4-20 UNC`): (major diameter, pitch, canonical name). Pipe threads (55°) are not offered
+/// by the Thread feature.
+pub fn parse_thread_designation(s: &str) -> Option<(f64, f64, String)> {
+    if let Some((d, p)) = parse_metric_thread(s) {
+        return Some((d, p, format_thread(d, p)));
+    }
+    crate::parse_tapped_thread(s)
+        .filter(|t| matches!(t.family, crate::TappedThreadFamily::Unc | crate::TappedThreadFamily::Unf))
+        .map(|t| (t.major_diameter, t.pitch, t.designation))
+}
+
+/// A Thread feature's custom form, evaluated: (major diameter, pitch, form).
+fn custom_form(vals: &BTreeMap<String, Value>, f: &crate::ThreadForm, starts: u32) -> Result<(f64, f64, ThreadFormValues)> {
+    let opt = |e: &Option<crate::Expr>, k: Kind| -> Result<Option<f64>> { e.as_ref().map(|e| val(vals, e, k)).transpose() };
+    let major = val(vals, &f.major, Kind::Length)?;
+    let pitch = val(vals, &f.pitch, Kind::Length)?;
+    if !(major.is_finite() && major > 0.0) {
+        return Err(DocError::Invalid("the major diameter must be positive".into()));
+    }
+    let form = ThreadFormValues::custom(
+        pitch,
+        opt(&f.angle, Kind::Angle)?,
+        opt(&f.depth, Kind::Length)?,
+        opt(&f.root, Kind::Length)?,
+        opt(&f.clearance, Kind::Length)?,
+        starts,
+    )?;
+    if form.depth * 2.0 >= major {
+        return Err(DocError::Invalid(format!("a {} mm deep thread leaves no core in a {} mm diameter", show_mm(form.depth), show_mm(major))));
+    }
+    Ok((major, pitch, form))
+}
+
 /// A cosmetic thread on the cylindrical face at `p`. A `turned` (modelled) thread also fits a
 /// shaft thicker than it, which it turns down to its major diameter first.
 fn thread_on(
@@ -440,7 +558,7 @@ fn thread_on(
     turned: bool,
     handedness: crate::ThreadHandedness,
 ) -> Result<ThreadInfo> {
-    thread_on_impl(st, feature, p, designation, length, false, turned, handedness)
+    thread_on_impl(st, feature, p, designation, length, false, turned, handedness, None, 0.0)
 }
 
 // Tapped holes admit verified Unified and parallel pipe sizes; the separate Thread feature remains metric,
@@ -454,6 +572,8 @@ fn thread_on_impl(
     tapped: bool,
     turned: bool,
     handedness: crate::ThreadHandedness,
+    custom: Option<(f64, f64, ThreadFormValues)>,
+    offset: f64,
 ) -> Result<ThreadInfo> {
     let (body, cyl) = st
         .bodies
@@ -474,15 +594,39 @@ fn thread_on_impl(
     } else {
         None
     };
-    let (major, pitch) = match &tapped_size {
-        Some(size) => (size.major_diameter, size.pitch),
-        None => match designation {
-            Some(s) => parse_metric_thread(s).ok_or_else(|| DocError::Invalid(format!("unknown thread `{s}` (ISO metric, like M8 or M8x1)")))?,
+    let mut unified = None;
+    let (major, pitch) = match (&tapped_size, custom) {
+        (Some(size), _) => (size.major_diameter, size.pitch),
+        (None, Some((major, pitch, _))) => (major, pitch),
+        (None, None) => match designation {
+            Some(s) => match parse_metric_thread(s) {
+                Some(mp) => mp,
+                None => {
+                    let (d, p, name) = parse_thread_designation(s).ok_or_else(|| {
+                        DocError::Invalid(format!("unknown thread `{s}` (ISO metric like M8 or M8x1, or a catalogued UNC/UNF size like 1/4-20 UNC)"))
+                    })?;
+                    unified = Some(name);
+                    (d, p)
+                }
+            },
             None => thread_for(dia, cyl.internal).ok_or_else(|| DocError::Invalid(format!("no metric thread fits a {dia:.2} mm cylinder")))?,
         },
     };
-    let name = tapped_size.as_ref().map(|s| s.designation.clone()).unwrap_or_else(|| format_thread(major, pitch));
-    let fits = if let Some(size) = tapped_size.as_ref().filter(|s| s.family != crate::TappedThreadFamily::Metric) {
+    let name = match (&tapped_size, custom, unified) {
+        (Some(s), _, _) => s.designation.clone(),
+        (None, Some((_, _, form)), _) => {
+            let starts = if form.starts > 1 { format!(", {} starts", form.starts) } else { String::new() };
+            format!("Custom Ø{} × {}{starts}", show_mm(major), show_mm(pitch))
+        }
+        (None, None, Some(u)) => u,
+        (None, None, None) => format_thread(major, pitch),
+    };
+    let fits = if let Some((_, _, form)) = custom {
+        // A custom thread must fall within its own form: a hole between the minor and major
+        // diameters, a shaft above the minor one and near the major one (or turned down to it).
+        let minor = major - 2.0 * form.depth;
+        if cyl.internal { dia < major && dia > minor - 0.25 * form.depth } else { dia > minor && (dia <= major * 1.15 || turned) }
+    } else if let Some(size) = tapped_size.as_ref().filter(|s| s.family != crate::TappedThreadFamily::Metric) {
         // Fit the recommended physical drill, without borrowing an ISO minor-diameter rule.
         cyl.internal && (size.tap_drill - dia).abs() < 0.15 * major
     } else if cyl.internal {
@@ -493,14 +637,30 @@ fn thread_on_impl(
     if !fits {
         return Err(DocError::Invalid(format!("an {} thread does not fit a {dia:.2} mm {}", name, if cyl.internal { "hole" } else { "shaft" })));
     }
-    // From the end of the face nearest the point.
+    // From the end of the face nearest the point, after the start offset.
     let s = (p - cyl.axis_point).dot(cyl.axis);
     let (mut a, mut b) = (cyl.start, cyl.end);
+    if !(offset.is_finite() && offset >= 0.0) {
+        return Err(DocError::Invalid("the start offset must be zero or positive".into()));
+    }
+    if offset >= (b - a) - 1e-6 * (1.0 + (b - a).abs()) {
+        return Err(DocError::Invalid(format!(
+            "a {} mm start offset leaves nothing of this {} mm long face to thread",
+            show_mm(offset),
+            show_mm(b - a)
+        )));
+    }
+    let near_start = (s - a).abs() <= (b - s).abs();
+    if near_start {
+        a += offset;
+    } else {
+        b -= offset;
+    }
     if let Some(l) = length {
         if !(l > 0.0) {
             return Err(DocError::Invalid("thread length must be positive".into()));
         }
-        if (s - a).abs() <= (b - s).abs() {
+        if near_start {
             b = (a + l).min(b);
         } else {
             a = (b - l).max(a);
@@ -526,21 +686,38 @@ fn thread_on_impl(
 /// profile, 60° flanks): cut from the shaft (external) or the hole wall (internal), running from
 /// `start` to `end` along the axis. `radius` is the face's own radius; `open` says which ends
 /// of the threaded length are free ends of the face.
+#[cfg(test)]
 fn thread_groove(t: &ThreadInfo, radius: f64, open: (bool, bool)) -> Result<solidcraft_geom::Mesh> {
-    let (p, d) = (t.pitch, t.major_diameter);
-    let h = p * 3f64.sqrt() / 2.0;
-    let slope = (std::f64::consts::PI / 6.0).tan();
+    let form = ThreadFormValues::basic(t.pitch);
+    thread_grooves(t, radius, open, &form).map(|mut g| g.swap_remove(0))
+}
+
+/// The helical grooves of a modelled thread of this form: one per start, each turned a
+/// 1/starts of a turn further round the axis, all with the lead pitch × starts.
+fn thread_grooves(t: &ThreadInfo, radius: f64, open: (bool, bool), form: &ThreadFormValues) -> Result<Vec<solidcraft_geom::Mesh>> {
+    let (p, d0) = (t.pitch, t.major_diameter);
+    // Clearance: an external thread is cut smaller, an internal one larger.
+    let d = if t.internal { d0 + 2.0 * form.clearance } else { d0 - 2.0 * form.clearance };
+    let slope = (form.angle / 2.0).tan();
+    let starts = form.starts.max(1);
+    let lead = p * f64::from(starts);
     let len = t.end - t.start;
     if !(p > 1e-3 && len > 1e-6) {
         return Err(DocError::Invalid("thread too short".into()));
     }
-    if len / p > 190.0 {
-        return Err(DocError::Invalid(format!("a modelled thread is limited to 190 turns ({:.0} mm at this pitch); use a cosmetic one", 190.0 * p)));
+    if len / lead > 190.0 {
+        return Err(DocError::Invalid(format!(
+            "a modelled thread is limited to 190 turns ({:.0} mm at this lead); use a cosmetic one",
+            190.0 * lead
+        )));
+    }
+    if f64::from(starts) * len / lead > 380.0 {
+        return Err(DocError::Invalid("a modelled thread with this many starts is too large to cut; use fewer starts or a cosmetic thread".into()));
     }
     // How deep the groove cuts into the material: from the hole wall out to the major diameter,
     // or from the shaft's surface in to the root. Next to nothing (a hole as wide as the thread,
     // #995) is refused: the faceted cut would leave the face faceted and unthreaded.
-    let basic = 5.0 * h / 8.0;
+    let basic = form.depth;
     let depth = if t.internal { d / 2.0 - radius } else { radius - (d / 2.0 - basic) };
     if !(depth >= basic / 4.0) {
         let (m, dia) = (&t.designation, 2.0 * radius);
@@ -558,14 +735,15 @@ fn thread_groove(t: &ThreadInfo, radius: f64, open: (bool, bool)) -> Result<soli
     // (radius, half width of the groove) at its two ends: a trapezoid in the axial plane.
     let (r0, w0, r1, w1) = if t.internal {
         // From inside the hole wall out to the major diameter, where the bolt's crest sits
-        // (the root flat is P/8 wide).
-        let r_in = radius.min(d / 2.0 - 5.0 * h / 8.0) - 0.1 * p;
-        (r_in, (p / 8.0 + 2.0 * (d / 2.0 - r_in) * slope) / 2.0, d / 2.0, p / 16.0)
+        // (the groove there is as wide as the external crest flat, P/8 for the basic form).
+        let r_in = radius.min(d / 2.0 - basic) - 0.1 * p;
+        (r_in, (form.crest + 2.0 * (d / 2.0 - r_in) * slope) / 2.0, d / 2.0, form.crest / 2.0)
     } else {
-        // From the root (5H/8 under the major diameter, flat P/4 wide) out past the surface.
-        let r_root = d / 2.0 - 5.0 * h / 8.0;
+        // From the root (the depth under the major diameter, flat P/4 wide for the basic form)
+        // out past the surface.
+        let r_root = d / 2.0 - basic;
         let r_out = radius.max(d / 2.0) + 0.05 * p;
-        (r_root, p / 8.0, r_out, (p / 4.0 + 2.0 * (r_out - r_root) * slope) / 2.0)
+        (r_root, form.root / 2.0, r_out, (form.root + 2.0 * (r_out - r_root) * slope) / 2.0)
     };
     if w0.max(w1) * 2.0 >= p * 0.98 {
         // The groove would be wider than a pitch: the face is far inside the thread (a hole
@@ -609,10 +787,19 @@ fn thread_groove(t: &ThreadInfo, radius: f64, open: (bool, bool)) -> Result<soli
     // pitch mirrors the angular motion while the lift stays +k * p per turn. The physical
     // axis, start/end, radial profile and station count remain exactly as for a right thread.
     let (sweep_axis, sweep_pitch) = match t.handedness {
-        crate::ThreadHandedness::Right => (*k, p),
-        crate::ThreadHandedness::Left => (-*k, -p),
+        crate::ThreadHandedness::Right => (*k, lead),
+        crate::ThreadHandedness::Left => (-*k, -lead),
     };
-    Ok(kernel::sweep_helix_mesh(&plane, &section, base, sweep_axis, sweep_pitch, (s1 - s0) / p, stations as usize)?)
+    let mut grooves = Vec::new();
+    for i in 0..starts {
+        // Each further start begins a 1/starts turn further round (for a helix the same as a
+        // pitch along the axis), over the same threaded length.
+        let a = std::f64::consts::TAU * f64::from(i) / f64::from(starts);
+        let x = if i == 0 { plane.x } else { (plane.x * a.cos() + sweep_axis.cross(plane.x) * a.sin()).normalized().unwrap_or(plane.x) };
+        let start_plane = Plane { origin: base, x, y: *k };
+        grooves.push(kernel::sweep_helix_mesh(&start_plane, &section, base, sweep_axis, sweep_pitch, (s1 - s0) / lead, stations as usize)?);
+    }
+    Ok(grooves)
 }
 
 #[cfg(test)]
@@ -7251,7 +7438,7 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
                     } else {
                         parallel_tapped_wall(st, p, dir, r).unwrap_or(p + dir.any_perp() * r + dir * (r * 0.5))
                     };
-                    let mut t = thread_on_impl(st, f.id, wall, Some(d), None, true, false, *handedness)?;
+                    let mut t = thread_on_impl(st, f.id, wall, Some(d), None, true, false, *handedness, None, 0.0)?;
                     if let Some(depth) = thread_depth {
                         let available = t.end - t.start;
                         if depth > available {
@@ -7274,12 +7461,31 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
             }
             Ok(())
         }
-        FeatureKind::Thread { face, designation, length, modeled, handedness } => {
+        FeatureKind::Thread { face, designation, length, modeled, handedness, form, starts, offset } => {
             let l = match length {
                 Some(e) => Some(val(vals, e, Kind::Length)?),
                 None => None,
             };
-            let t = thread_on(st, f.id, face.0, designation.as_deref(), l, *modeled, *handedness)?;
+            let off = match offset {
+                Some(e) => val(vals, e, Kind::Length)?,
+                None => 0.0,
+            };
+            let custom = match form {
+                Some(form) => Some(custom_form(vals, form, *starts)?),
+                None => None,
+            };
+            let thread_form = match custom {
+                Some((_, _, form)) => form,
+                None => {
+                    if !(1..=16).contains(starts) {
+                        return Err(DocError::Invalid("a thread has 1 to 16 starts".into()));
+                    }
+                    ThreadFormValues { starts: *starts, ..ThreadFormValues::basic(1.0) }
+                }
+            };
+            let t = thread_on_impl(st, f.id, face.0, designation.as_deref(), l, false, *modeled, *handedness, custom, off)?;
+            let thread_form =
+                if custom.is_some() { thread_form } else { ThreadFormValues { starts: thread_form.starts, ..ThreadFormValues::basic(t.pitch) } };
             if !*modeled {
                 st.threads.push(t);
                 return Ok(());
@@ -7298,15 +7504,18 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
                 }
                 None => (input, cyl.radius),
             };
-            let groove = thread_groove(&t, radius, ((t.start - cyl.start).abs() < tol, (t.end - cyl.end).abs() < tol))?;
+            let grooves = thread_grooves(&t, radius, ((t.start - cyl.start).abs() < tol, (t.end - cyl.end).abs() < tol), &thread_form)?;
             // The B-rep boolean can't take helical walls in reasonable time: the body is cut
-            // faceted (curved faces within a two-hundredth of the pitch).
-            let nb = kernel::faceted_boolean(&input.body, &groove, BoolOp::Cut, t.pitch * 0.005)?
-                .ok_or_else(|| DocError::Invalid("the thread removed everything".into()))?;
-            // The groove's faces are its triangles, with no role to name them by.
-            let groove = crate::lineage::Lineage::unnamed_faces(groove.triangles.len());
-            let lineage = input.lineage.and_then(|l| crate::lineage::Lineage::step(&nb, &[&l, &groove]));
-            let nb = Traced { body: nb, lineage };
+            // faceted (curved faces within a two-hundredth of the pitch), one start at a time.
+            let mut nb = Traced { body: input.body.clone(), lineage: input.lineage.clone() };
+            for groove in &grooves {
+                let cut = kernel::faceted_boolean(&nb.body, groove, BoolOp::Cut, t.pitch * 0.005)?
+                    .ok_or_else(|| DocError::Invalid("the thread removed everything".into()))?;
+                // The groove's faces are its triangles, with no role to name them by.
+                let names = crate::lineage::Lineage::unnamed_faces(groove.triangles.len());
+                let lineage = nb.lineage.and_then(|l| crate::lineage::Lineage::step(&cut, &[&l, &names]));
+                nb = Traced { body: cut, lineage };
+            }
             if let Some(slot) = st.bodies.get_mut(i) {
                 *slot = ModelBody::traced_new(mb.name, nb, mb.feature);
             }
@@ -7779,7 +7988,18 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
                 return Ok(()); // the pieces were all joined back into the body they are part of
             }
             let op = if *operation == Operation::NewBody { Operation::Join } else { *operation };
+            // What the target held before, to tell a cut that removed nothing (tools that miss
+            // it, or only touch it) from a real one: that is refused, never shown as success.
+            let before = st.body(target).and_then(|b| kernel::measure(&b.body).ok()).map(|m| m.volume);
             apply_traced(doc, st, f, tb, op, std::slice::from_ref(&target.0))?;
+            if op == Operation::Cut
+                && let (Some(v0), Some(v1)) = (before, st.body(target).and_then(|b| kernel::measure(&b.body).ok()).map(|m| m.volume))
+                && (v0 - v1).abs() <= 1e-9 * v0.abs().max(1.0)
+            {
+                return Err(DocError::Invalid(
+                    "the tool bodies do not overlap the target (they miss it or only touch it), so nothing would be cut".into(),
+                ));
+            }
             if !keep_tools {
                 st.bodies.retain(|b| !tools.iter().any(|t| *t == b.name));
             }

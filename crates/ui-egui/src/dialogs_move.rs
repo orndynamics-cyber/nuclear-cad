@@ -226,8 +226,12 @@ fn bodies_center(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
 }
 
 /// What a Free Move turns about: the picked pivot, else the kept one (editing), else the
-/// bodies' centre.
+/// bodies' centre. A straight edge picked as the pivot stands for its middle, a round one for
+/// its centre, a vertex for itself. Picking the pivot moves only the triad, never the model.
 fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
+    if let Some(mid) = items(d, 1).first().and_then(|s| straight_edge_middle(app, d, s)) {
+        return Some(mid);
+    }
     if let Some(p) = sel_point(app, d, items(d, 1).first()) {
         return Some(p);
     }
@@ -235,6 +239,56 @@ fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
         return Some(Vec3::new(a[0], a[1], a[2]));
     }
     bodies_center(app, d)
+}
+
+/// The middle of a straight edge, where the model stands before this move.
+fn straight_edge_middle(app: &SolveApp, d: &Dialog, s: &Sel) -> Option<Vec3> {
+    let Sel::Edge { body, index, .. } = s else { return None };
+    let st = app.session.world_state();
+    let m = st.body(body)?.mesh();
+    let e = m.edges.get(*index)?;
+    let (a, b) = (*e.first()?, *e.last()?);
+    let dir = (b - a).normalized()?;
+    if !e.iter().all(|p| (*p - a).cross(dir).len() < 1e-6 * (1.0 + (b - a).len())) {
+        return None;
+    }
+    Some(carried(d, on_moved(d, s), (a + b) * 0.5))
+}
+
+/// Free Move's pivot: where the triad turns about, how it was set, and Reset (back to the
+/// bodies' centre). Setting or resetting the pivot moves the triad only; the model stays.
+pub(crate) fn pivot_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
+    let picked = !items(d, 1).is_empty() || d.extra.contains_key("pivot");
+    let at = pivot(app, d);
+    let text = match at {
+        Some(p) => format!(
+            "{} ({}, {}, {})",
+            crate::i18n::tr(if picked { "move.pivot_set" } else { "move.pivot_centre" }),
+            crate::prefs::show_mm_bare(app, p.x),
+            crate::prefs::show_mm_bare(app, p.y),
+            crate::prefs::show_mm_bare(app, p.z)
+        ),
+        None => crate::i18n::tr("move.pivot_none").to_string(),
+    };
+    crate::dialogs::form_row(ui, "move.pivot", |ui| {
+        ui.label(egui::RichText::new(text).color(crate::theme::Tokens::get().text_dim));
+    });
+    crate::ui_kit::text(ui, crate::i18n::tr("move.pivot_hint"), crate::ui_kit::Text::Hint("move:pivot_hint"));
+    if picked {
+        let reset = crate::ui_kit::button(ui, crate::i18n::tr("move.pivot_reset"), crate::ui_kit::Button::Small);
+        crate::scenario::publish_handle("move:pivot_reset", reset.rect.center());
+        if reset.clicked() {
+            reset_pivot(d);
+        }
+    }
+}
+
+/// Back to turning about the bodies' centre: the pivot pick and any kept pivot go.
+pub(crate) fn reset_pivot(d: &mut Dialog) {
+    if let Some(input) = d.inputs.get_mut(1) {
+        input.items.clear();
+    }
+    d.extra.remove("pivot");
 }
 
 fn len(app: &SolveApp, s: &str) -> Result<f64, String> {

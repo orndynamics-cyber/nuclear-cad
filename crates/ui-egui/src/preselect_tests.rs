@@ -2840,3 +2840,58 @@ fn construction_points_fill_three_point_plane_dialog() {
     assert!((planes[0].2.origin.z - 10.0).abs() < 1e-9);
     assert!(planes[0].2.normal().dot(Vec3::Z).abs() > 1.0 - 1e-9);
 }
+
+// ---- Nuclear audit: preselection feeds compatible commands ----
+
+/// Two bodies selected before Combine: the first is the target, the rest the tools; the
+/// selection is kept as it was picked, not replaced.
+#[test]
+fn preselected_bodies_feed_combine_target_and_tools() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+    app.run("solid.box", json!({"corner": [0, 0, 0], "length": 20, "width": 20, "height": 20, "body_name": "Block"})).unwrap();
+    app.run("solid.box", json!({"corner": [10, 0, 0], "length": 20, "width": 20, "height": 20, "body_name": "Cutter", "operation": "new"})).unwrap();
+    let picks = vec![Sel::Body { name: "Block".into() }, Sel::Body { name: "Cutter".into() }];
+    let d = start(&mut app, picks, "solid.combine");
+    assert_eq!(d.inputs[0].items, vec![Sel::Body { name: "Block".into() }], "{:?}", d.inputs);
+    assert_eq!(d.inputs[1].items, vec![Sel::Body { name: "Cutter".into() }], "{:?}", d.inputs);
+}
+
+/// A planar face selected before Create Sketch: the sketch is on that face's plane, not on a
+/// default plane, and the face is not swapped for its body.
+#[test]
+fn a_preselected_planar_face_puts_the_sketch_on_it() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+    h.settle();
+    h.step(&json!({"click":{"world":[20,15,20]}})).unwrap();
+    assert!(matches!(h.app.session.selection.as_slice(), [Sel::Face { .. }]), "{:?}", h.app.session.selection);
+    h.step(&json!({"start":"sketch.create"})).unwrap();
+    h.settle();
+    let id = h.app.session.active_sketch.expect("a sketch is open");
+    let st = h.app.session.model.state();
+    let plane = st.sketch(id).unwrap().plane;
+    assert!((plane.origin.z - 20.0).abs() < 1e-9, "on the top face: {plane:?}");
+    assert!(plane.normal().z.abs() > 1.0 - 1e-9);
+}
+
+/// A cylindrical face selected before Thread: the dialog starts on that face and says whether
+/// it is a hole or a shaft.
+#[test]
+fn a_preselected_cylinder_face_starts_the_thread_on_it() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+    app.run("solid.cylinder", json!({"radius": 4, "height": 12, "body_name": "Shaft"})).unwrap();
+    let side = Sel::Face { body: "Shaft".into(), index: 0, point: Vec3::new(4.0, 0.0, 6.0) };
+    let st = app.session.model.state();
+    let b = st.body("Shaft").unwrap();
+    let index =
+        b.body.faces(0.01).unwrap().into_iter().find(|f| (f.centroid.z - 6.0).abs() < 1.0 && f.centroid.x.hypot(f.centroid.y) < 4.5).map(|f| f.index);
+    let side = match (side, index) {
+        (Sel::Face { body, point, .. }, Some(index)) => Sel::Face { body, index, point },
+        (s, _) => s,
+    };
+    let d = start(&mut app, vec![side.clone()], "solid.thread");
+    assert_eq!(d.inputs[0].items, vec![side]);
+    assert!(matches!(&d.kind, Kind::Thread { designation, suggested, .. } if designation.is_empty() || suggested.is_some()));
+    let (internal, dia, len) = solidcraft_engine::doc::thread_face(&app.session.world_state(), Vec3::new(4.0, 0.0, 6.0)).unwrap();
+    assert!(!internal && (dia - 8.0).abs() < 1e-9 && (len - 12.0).abs() < 1e-9);
+}

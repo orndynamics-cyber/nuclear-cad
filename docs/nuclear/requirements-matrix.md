@@ -136,6 +136,33 @@ start of their stage. Upstream already has `solid.move` (key M, bodies only), `s
 `solid.replace_face`, `solid.press_pull`, `solid.shell`, measurement commands, motion studies and
 exploded views; each will be checked against the spec's criteria before any change.
 
+## Modelling tools audit (2026-11-02)
+
+Audit of threads, selection, Sketch exit, preselection, Cut, expressions, Combine, M and Move.
+"Before" is what the integration branch had; "Now" is after this change.
+
+| Requirement | Before | Now | Evidence |
+|---|---|---|---|
+| Thread: standard ISO metric, cosmetic or modelled, handedness | Verified | Verified | `thread_tests` (upstream and new) |
+| Thread: Unified (UNC/UNF) sizes in the Thread dialog | Missing (Hole only) | Implemented, tested | Profile combo; `internal_custom_and_unified_external_threads_are_modelled` |
+| Thread: fully custom form (major, pitch or TPI, angle, depth, root, clearance) | Missing | Implemented, tested | `ThreadForm`, `ThreadFormValues::custom`; derived lead, minor, crest and depth shown live in the dialog |
+| Thread: starts and lead | Missing | Implemented, tested | `starts` 1–16, lead = pitch × starts, one groove per start (`a_two_start_thread_has_twice_the_lead_and_reopens`) |
+| Thread: full face length on any placement, and start offset | Partial (length only) | Implemented, tested | `full_face_length_follows_the_face_on_a_transformed_body` |
+| Thread: impossible settings refused, model unchanged | Partial | Implemented, tested | `impossible_custom_threads_are_refused_without_changing_the_part` |
+| Thread: undo, export | Verified | Verified | `an_exported_modelled_thread_keeps_its_groove` |
+| Thread: provenance of standard data | Partial | Documented | `docs/thread-catalogue.md` |
+| Thread: root/crest radii, tolerance classes | Missing | Missing (kernel limitation) | Flats only; faceted boolean groove |
+| Shift adds edges; distance in a panel | Partial (status bar only) | Implemented, tested | `selection_info` panel; exact segment distance, parallel gap, angle |
+| Compact selection info (edge, face, profile, body, many) | Missing | Implemented, tested | `crates/ui-egui/src/selection_info.rs`; `measure_sel.rs` aggregate, area, perimeter, bbox |
+| Esc never exits Sketch | Broken (double Esc finished) | Implemented, tested | `repeated_escape_never_leaves_the_sketch_and_keeps_its_geometry`; old behaviour behind `sketch_double_escape_finishes` |
+| Preselection feeds Combine, Sketch, Thread | Partial | Tested | `preselect_tests` |
+| Cut | Broken (a cut that touched nothing reported plain success) | Fixed, tested: kept (upstream allows redundant cuts) but the reply and status warn "the cut removed nothing" | `extrude_cut_cases_remove_what_they_cover`, `extrude_cut_changes_only_its_explicit_target` |
+| Math in numeric fields | Verified | Verified | `crates/doc/src/expr.rs`; `docs/nuclear/expressions.md` |
+| Relative edits `/2`, `*3`, `+=`, `-=` | Missing | Implemented, tested | `relative_edit.rs` (`slash_two_halves_the_value_once`) |
+| Combine join/cut/intersect, Keep Tools, 12000/4000/4000 | Partial (no-overlap cut reported success) | Fixed, tested | `combine_offset_cubes_gives_the_textbook_volumes`, `combine_without_overlap_explains_itself_and_keeps_the_model` |
+| Context-sensitive M (face, edge, body) | Verified (earlier stage) | Verified | `m_on_a_face_edits_the_face_and_never_moves_its_body`, `m_on_an_edge_moves_the_edge_by_rebuilding_its_faces` |
+| Move: editable pivot, Reset Pivot, step presets, point-to-point | Partial | Partial | Pivot row with Reset Pivot; edge midpoint pivot; step presets and point-to-point exist; no World/Local frame toggle or rotated triad |
+
 ## 21. Acceptance tests covered so far
 
 | # | Test | Status |

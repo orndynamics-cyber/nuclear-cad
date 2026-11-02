@@ -536,6 +536,7 @@ fn escape_ends_navigation_before_cancelling_a_dialog() {
 #[test]
 fn escape_ends_navigation_before_sketch_tools_and_does_not_count_as_a_finish_press() {
     let mut h = Harness::new();
+    h.app.preferences.sketch_double_escape_finishes = true;
     h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
     h.app.run("sketch.line", json!({"points":[[0,0],[10,0]]})).unwrap();
     h.app.start("sketch.line");

@@ -806,8 +806,12 @@ pub(crate) fn unit_token(ctx: &egui::Context, word: &str) -> bool {
 /// Offer keyboard and pointer completions under a focused expression box, and step a plain
 /// number in it with Up/Down or the wheel (`value_step`, #2320).
 /// Returns true when either changed the text; callers must not submit that frame.
+/// A relative entry (`/2`, `*3`, `+=5 mm`) becomes its result when the field commits
+/// (`relative_edit`).
 pub fn complete(ui: &mut egui::Ui, resp: &egui::Response, text: &mut String) -> bool {
-    crate::expression_complete::complete(ui, resp, text) || crate::value_step::step(ui, resp, text)
+    let changed = crate::expression_complete::complete(ui, resp, text) || crate::value_step::step(ui, resp, text);
+    crate::relative_edit::track(ui, resp, text, changed);
+    changed
 }
 
 #[cfg(test)]

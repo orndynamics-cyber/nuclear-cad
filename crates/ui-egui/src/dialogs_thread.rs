@@ -148,6 +148,202 @@ pub(crate) fn hole_rows(ui: &mut egui::Ui, doc: &Document, designation: &mut Str
     enter || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
 }
 
+/// A number without needless digits, for labels.
+fn show(v: f64) -> String {
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// A custom thread's form as typed in the dialog. Independent inputs only: the crest flat,
+/// minor diameter and lead are derived and shown, never typed, so they cannot disagree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomThread {
+    pub major: String,
+    /// A length, or threads per inch when `tpi` is on.
+    pub pitch: String,
+    pub tpi: bool,
+    pub angle: String,
+    /// Empty: the basic depth for the angle.
+    pub depth: String,
+    /// Empty: pitch / 4.
+    pub root: String,
+    /// Empty: none.
+    pub clearance: String,
+    pub starts: String,
+}
+
+impl CustomThread {
+    /// A custom form starting from a standard designation (or a plain 10 × 1.5 mm).
+    pub fn from_designation(designation: &str) -> Self {
+        let (d, p) = solidcraft_engine::doc::parse_thread_designation(designation).map(|(d, p, _)| (d, p)).unwrap_or((10.0, 1.5));
+        Self {
+            major: format!("{} mm", show(d)),
+            pitch: format!("{} mm", show(p)),
+            tpi: false,
+            angle: "60 deg".into(),
+            depth: String::new(),
+            root: String::new(),
+            clearance: String::new(),
+            starts: "1".into(),
+        }
+    }
+
+    /// The dialog for a saved custom form.
+    pub fn restore(f: &solidcraft_engine::doc::ThreadForm, starts: u32) -> Self {
+        let s = |e: &Option<solidcraft_engine::doc::Expr>| e.as_ref().map(|e| e.as_str().to_string()).unwrap_or_default();
+        Self {
+            major: f.major.as_str().to_string(),
+            pitch: f.pitch.as_str().to_string(),
+            tpi: false,
+            angle: f.angle.as_ref().map(|e| e.as_str().to_string()).unwrap_or_else(|| "60 deg".into()),
+            depth: s(&f.depth),
+            root: s(&f.root),
+            clearance: s(&f.clearance),
+            starts: starts.to_string(),
+        }
+    }
+
+    /// The length fields, for the design-unit normalisation every dialog gets.
+    pub fn lengths(&mut self) -> Vec<&mut String> {
+        let mut v = vec![&mut self.major, &mut self.depth, &mut self.root, &mut self.clearance];
+        if !self.tpi {
+            v.push(&mut self.pitch);
+        }
+        v
+    }
+
+    /// The pitch as an expression the document stores (a length).
+    fn pitch_expr(&self) -> String {
+        if self.tpi { format!("1 in / ({})", self.pitch.trim()) } else { self.pitch.trim().to_string() }
+    }
+
+    fn starts_value(&self, doc: &Document) -> Result<u32, String> {
+        let n = doc.eval(self.starts.trim(), solidcraft_engine::doc::expr::Kind::Unitless).map_err(|e| format!("starts: {e}"))?;
+        if (n - n.round()).abs() > 1e-9 || !(1.0..=16.0).contains(&n) {
+            return Err(tr("thread.starts_range").to_string());
+        }
+        Ok(n.round() as u32)
+    }
+
+    /// Everything the form evaluates to: major, pitch and the checked form (the document's own
+    /// check, so the dialog says exactly what OK would refuse).
+    pub fn evaluate(&self, doc: &Document) -> Result<(f64, f64, solidcraft_engine::doc::ThreadFormValues), String> {
+        use solidcraft_engine::doc::expr::Kind;
+        let len = |t: &str, what: &str| -> Result<Option<f64>, String> {
+            if t.trim().is_empty() { Ok(None) } else { doc.eval(t.trim(), Kind::Length).map(Some).map_err(|e| format!("{what}: {e}")) }
+        };
+        let major = len(&self.major, "major diameter")?.ok_or("enter the major diameter")?;
+        let pitch = if self.tpi {
+            let n = doc.eval(self.pitch.trim(), Kind::Unitless).map_err(|e| format!("threads per inch: {e}"))?;
+            if !(n.is_finite() && n > 0.0) {
+                return Err("threads per inch must be positive".into());
+            }
+            25.4 / n
+        } else {
+            len(&self.pitch, "pitch")?.ok_or("enter the pitch")?
+        };
+        let angle = if self.angle.trim().is_empty() {
+            None
+        } else {
+            Some(doc.eval(self.angle.trim(), Kind::Angle).map_err(|e| format!("thread angle: {e}"))?)
+        };
+        let form = solidcraft_engine::doc::ThreadFormValues::custom(
+            pitch,
+            angle,
+            len(&self.depth, "thread depth")?,
+            len(&self.root, "root flat")?,
+            len(&self.clearance, "clearance")?,
+            self.starts_value(doc)?,
+        )
+        .map_err(|e| e.to_string())?;
+        if !(major > 2.0 * form.depth) {
+            return Err(format!("a {} mm deep thread leaves no core in a {} mm diameter", show(form.depth), show(major)));
+        }
+        Ok((major, pitch, form))
+    }
+
+    /// The command's `form` and `starts`.
+    pub fn apply(&self, p: &mut serde_json::Value, doc: &Document) -> Result<(), String> {
+        let (_, _, form) = self.evaluate(doc)?;
+        let mut f = serde_json::json!({"major": self.major.trim(), "pitch": self.pitch_expr()});
+        for (k, v) in [("angle", &self.angle), ("depth", &self.depth), ("root", &self.root), ("clearance", &self.clearance)] {
+            if !v.trim().is_empty() {
+                f[k] = serde_json::json!(v.trim());
+            }
+        }
+        p["form"] = f;
+        if form.starts != 1 {
+            p["starts"] = serde_json::json!(form.starts);
+        }
+        Ok(())
+    }
+}
+
+/// The custom form's rows: the inputs, then what they make (lead, minor diameter, crest flat),
+/// or why they can't make a thread. Returns Enter.
+pub(crate) fn custom_rows(ui: &mut egui::Ui, doc: &Document, c: &mut CustomThread) -> bool {
+    use crate::ui_kit::expr_row;
+    let mut enter = false;
+    enter |= expr_row(ui, "thread.major_diameter", &mut c.major);
+    let before = c.tpi;
+    crate::ui_kit::checkbox_grid(ui, &mut [("thread.pitch_as_tpi", &mut c.tpi)], 1);
+    if c.tpi != before {
+        // Keep the same pitch, in the other unit.
+        if c.tpi {
+            if let Ok(v) = doc.eval(c.pitch.trim(), solidcraft_engine::doc::expr::Kind::Length)
+                && v > 0.0
+            {
+                c.pitch = show(25.4 / v);
+            }
+        } else if let Ok(n) = doc.eval(c.pitch.trim(), solidcraft_engine::doc::expr::Kind::Unitless)
+            && n > 0.0
+        {
+            c.pitch = format!("{} mm", show(25.4 / n));
+        }
+    }
+    enter |= expr_row(ui, if c.tpi { "thread.tpi" } else { "Pitch" }, &mut c.pitch);
+    enter |= expr_row(ui, "thread.angle", &mut c.angle);
+    enter |= expr_row(ui, "thread.depth", &mut c.depth);
+    enter |= expr_row(ui, "thread.root_flat", &mut c.root);
+    enter |= expr_row(ui, "thread.clearance", &mut c.clearance);
+    enter |= expr_row(ui, "thread.starts", &mut c.starts);
+    match c.evaluate(doc) {
+        Ok((major, pitch, form)) => {
+            let derived = [
+                ("thread.lead", format!("{} mm", show(pitch * f64::from(form.starts)))),
+                ("thread.minor_diameter", format!("{} mm", show(major - 2.0 * form.depth))),
+                ("thread.crest_flat", format!("{} mm", show(form.crest))),
+                ("thread.depth_used", format!("{} mm", show(form.depth))),
+            ];
+            for (label, value) in derived {
+                form_row(ui, label, |ui| {
+                    ui.label(egui::RichText::new(value).color(crate::theme::Tokens::get().text_dim));
+                });
+            }
+            crate::ui_kit::text(ui, tr("thread.custom_note"), crate::ui_kit::Text::Hint("thread:custom_note"));
+        }
+        Err(e) => {
+            crate::ui_kit::text(ui, &e, crate::ui_kit::Text::Report("thread_form_error", true));
+        }
+    }
+    enter
+}
+
+/// Which side of the material the picked face is, its diameter and usable length.
+pub(crate) fn face_row(ui: &mut egui::Ui, state: &solidcraft_engine::doc::ModelState, point: Option<solidcraft_engine::geom::Vec3>) {
+    let Some(p) = point else { return };
+    let text = match solidcraft_engine::doc::thread_face(state, p) {
+        Ok((internal, dia, len)) => crate::i18n::format(
+            if internal { "thread.face_internal" } else { "thread.face_external" },
+            &[("diameter", &show(dia)), ("length", &show(len))],
+        ),
+        Err(e) => e.to_string(),
+    };
+    form_row(ui, "thread.face", |ui| {
+        ui.label(egui::RichText::new(text).color(crate::theme::Tokens::get().text_dim));
+    });
+}
+
 pub(crate) fn handedness_row(ui: &mut egui::Ui, handedness: &mut ThreadHandedness, id: &str) {
     let mut selected = usize::from(*handedness == ThreadHandedness::Left);
     form_row(ui, "thread.direction", |ui| {
@@ -158,16 +354,62 @@ pub(crate) fn handedness_row(ui: &mut egui::Ui, handedness: &mut ThreadHandednes
 
 /// Returns (Enter pressed, automatic sizing requested).
 pub(crate) fn rows(ui: &mut egui::Ui, designation: &mut String, suggested: &mut Option<String>, modeled: &mut bool, full: &mut bool) -> (bool, bool) {
-    form_row(ui, "Profile", |ui| {
-        ui.label(tr("thread.iso_metric"));
-    });
+    // ISO metric, or one of the catalogued Unified families (same 60° basic profile).
+    let unified = parse_tapped_thread(designation).map(|t| t.family).filter(|f| matches!(f, TappedThreadFamily::Unc | TappedThreadFamily::Unf));
+    let mut profile = match unified {
+        Some(TappedThreadFamily::Unc) => 1,
+        Some(TappedThreadFamily::Unf) => 2,
+        _ => 0,
+    };
+    let before_profile = profile;
+    form_row(ui, "Profile", |ui| combo(ui, "thread_profile", &["thread.iso_metric", "UNC", "UNF"], &mut profile));
+    if profile != before_profile {
+        *suggested = None;
+        match profile {
+            1 | 2 => {
+                let family = if profile == 1 { TappedThreadFamily::Unc } else { TappedThreadFamily::Unf };
+                *designation = tapped_thread_sizes(family).into_iter().find(|t| t.major_diameter >= 6.0).map(|t| t.designation).unwrap_or_default();
+            }
+            _ => designation.clear(),
+        }
+    }
 
     let before = designation.trim().is_empty() || suggested.as_deref() == Some(designation.as_str());
     let mut automatic = before;
     crate::ui_kit::section(ui, "thread_options", "Options", true, |ui| {
         crate::ui_kit::checkbox_grid(ui, &mut [("Modeled", modeled), ("Full Length", full)], 2);
-        ui.add_enabled_ui(!designation.trim().is_empty(), |ui| crate::ui_kit::checkbox_grid(ui, &mut [("Automatic size", &mut automatic)], 2));
+        ui.add_enabled_ui(!designation.trim().is_empty() && profile == 0, |ui| {
+            crate::ui_kit::checkbox_grid(ui, &mut [("Automatic size", &mut automatic)], 2)
+        });
     });
+    if profile != 0 {
+        let family = if profile == 1 { TappedThreadFamily::Unc } else { TappedThreadFamily::Unf };
+        let sizes = tapped_thread_sizes(family);
+        form_row(ui, "Size", |ui| {
+            let labels: Vec<&str> = sizes.iter().map(|t| t.designation.as_str()).collect();
+            let mut selected = parse_tapped_thread(designation).and_then(|t| sizes.iter().position(|s| s.designation == t.designation)).unwrap_or(0);
+            let before = selected;
+            combo(ui, if profile == 1 { "thread_size_unc" } else { "thread_size_unf" }, &labels, &mut selected);
+            if selected != before
+                && let Some(size) = sizes.get(selected)
+            {
+                *designation = size.designation.clone();
+            }
+        });
+        if let Some(size) = parse_tapped_thread(designation) {
+            form_row(ui, "thread.major_diameter", |ui| {
+                ui.label(format!("{} mm ({} in)", show(size.major_diameter), show(size.major_diameter / 25.4)));
+            });
+            form_row(ui, "Pitch", |ui| {
+                ui.label(format!("{} mm ({} TPI)", show(size.pitch), (25.4 / size.pitch).round()));
+            });
+        }
+        form_row(ui, "thread.class", |ui| {
+            ui.label(tr("thread.basic_profile"));
+        });
+        let (enter, _) = text_row(ui, "Designation", designation, "1/4-20 UNC");
+        return (enter, false);
+    }
     let reset = automatic && !before;
     if automatic != before {
         *suggested = None;
@@ -508,7 +750,7 @@ mod contribution_tests {
     }
 
     #[test]
-    fn expanded_catalogue_rejects_tapered_holes_and_nonmetric_thread_features() {
+    fn expanded_catalogue_rejects_tapered_holes_and_pipe_thread_features() {
         let (mut app, _) = hole();
         let before = app.session.doc.to_json();
         for name in ["1/4-18 NPT", "Rc1/4", "R1/4", "1/4-20 UNF"] {
@@ -517,6 +759,7 @@ mod contribution_tests {
         }
         app.run("solid.hole", json!({"position":[10,10,10],"thread":"M8"})).unwrap();
         let before = app.session.doc.to_json();
+        // 1/4-20 UNC is a Thread size now, but not for this M8 hole; pipe threads never are.
         for designation in ["1/4-20 UNC", "G 1/4", "Rp 1/4"] {
             for modeled in [false, true] {
                 assert!(app.run("solid.thread", json!({"face":[13.375,10,5],"designation":designation,"modeled":modeled})).is_err());
@@ -530,10 +773,11 @@ mod contribution_tests {
         else {
             panic!("not Thread")
         };
-        *designation = Some("1/4-20 UNC".into());
+        *designation = Some("G 1/4".into());
         *modeled = true;
         let reopened = Session::new(Document::from_json(&app.session.doc.to_json()).unwrap());
-        assert!(reopened.model.results.last().unwrap().error.as_ref().unwrap().contains("ISO metric"));
+        let error = reopened.model.results.last().and_then(|r| r.error.clone()).unwrap_or_default();
+        assert!(error.contains("ISO metric"), "a pipe thread is not a Thread feature size: {error}");
     }
 
     #[test]

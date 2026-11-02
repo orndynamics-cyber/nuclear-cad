@@ -1492,3 +1492,152 @@ fn join_that_meets_no_body_keeps_the_piece_and_says_so() {
     let combine = s.execute("solid.combine", &json!({"target": "A", "tools": ["B"], "operation": "join"})).unwrap();
     assert!(combine["warning"].is_null(), "{combine}");
 }
+
+// ---- Nuclear audit: Combine and Cut ----
+
+fn body_volume(s: &Session, name: &str) -> Option<f64> {
+    s.model.state().body(name).map(|b| b.body.tessellate(1e-4).unwrap().measure().volume)
+}
+
+/// Two 20 mm cubes, the second 10 mm along X: union 12,000 mm³, subtract 4,000 mm³ and
+/// intersect 4,000 mm³. Keep Tools keeps the tool body for every operation; without it the tool
+/// goes, and one undo brings the two boxes back as they were.
+#[test]
+fn combine_offset_cubes_gives_the_textbook_volumes() {
+    for (op, want) in [("join", 12_000.0), ("cut", 4_000.0), ("intersect", 4_000.0)] {
+        for keep in [false, true] {
+            let mut s = Session::default();
+            s.execute("solid.box", &json!({"length":20,"width":20,"height":20,"body_name":"A"})).unwrap();
+            s.execute("solid.box", &json!({"length":20,"width":20,"height":20,"corner":[10,0,0],"body_name":"B","operation":"new"})).unwrap();
+            let before = s.doc.to_json();
+            let undo = s.undo.len();
+            s.execute("solid.combine", &json!({"target":"A","tools":["B"],"operation":op,"keep_tools":keep})).unwrap();
+            let got = body_volume(&s, "A").unwrap();
+            assert!((got - want).abs() < 1e-6 * want, "{op}: {got} ≠ {want}");
+            let state = s.model.state();
+            assert!(state.body("A").unwrap().body.validity().is_empty());
+            assert_eq!(state.body("B").is_some(), keep, "{op}: Keep Tools {keep}");
+            if keep {
+                assert!((body_volume(&s, "B").unwrap() - 8_000.0).abs() < 1e-6, "the kept tool is unchanged");
+            }
+            assert_eq!(s.undo.len(), undo + 1, "one logical step");
+            s.execute("edit.undo", &json!({})).unwrap();
+            assert_eq!(s.doc.to_json(), before, "{op}: undo restores both bodies");
+            assert!((body_volume(&s, "B").unwrap() - 8_000.0).abs() < 1e-6);
+        }
+    }
+}
+
+/// A rotated and moved tool is combined where it is shown, not where it was made.
+#[test]
+fn combine_uses_the_moved_tool() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length":20,"width":20,"height":20,"body_name":"A"})).unwrap();
+    s.execute("solid.box", &json!({"length":20,"width":20,"height":20,"corner":[-10,-10,-10],"body_name":"B","operation":"new"})).unwrap();
+    // Turn B 90° about Z through its centre (no change to the shape), then move it 20 mm in X:
+    // it overlaps A by a 10 x 10 x 10 corner.
+    s.execute("solid.move", &json!({"bodies":["B"],"axis":[0,0,1],"angle":"90 deg","origin":[0,0,0]})).unwrap();
+    s.execute("solid.move", &json!({"bodies":["B"],"translate":[20,20,20]})).unwrap();
+    s.execute("solid.combine", &json!({"target":"A","tools":["B"],"operation":"intersect","keep_tools":true})).unwrap();
+    let got = body_volume(&s, "A").unwrap();
+    assert!((got - 1_000.0).abs() < 1e-6, "{got}");
+}
+
+/// Combine of bodies that do not meet says so and changes nothing; touching only at a face
+/// joins or, for intersect, is refused, never shown as success with the model unchanged.
+#[test]
+fn combine_without_overlap_explains_itself_and_keeps_the_model() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length":10,"width":10,"height":10,"body_name":"A"})).unwrap();
+    s.execute("solid.box", &json!({"length":10,"width":10,"height":10,"corner":[30,0,0],"body_name":"B","operation":"new"})).unwrap();
+    let before = s.doc.to_json();
+    for op in ["intersect", "cut"] {
+        let r = s.execute("solid.combine", &json!({"target":"A","tools":["B"],"operation":op}));
+        match r {
+            Err(e) => {
+                assert!(!e.to_string().is_empty());
+                assert_eq!(s.doc.to_json(), before, "{op}: refused without changes");
+            }
+            Ok(v) => panic!("{op} of bodies that do not meet must not report success: {v}"),
+        }
+    }
+}
+
+/// Extrude Cut: blind, reversed, through all, several profiles and a profile with a hole all
+/// remove exactly what they cover; a cut that misses every body is refused and leaves the part.
+#[test]
+fn extrude_cut_cases_remove_what_they_cover() {
+    let plate = || {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length":40,"width":30,"height":10,"body_name":"Plate"})).unwrap();
+        s
+    };
+    let on_top = |s: &mut Session| {
+        s.execute("sketch.create", &json!({"plane":{"origin":[0,0,10],"x_dir":[1,0,0],"y_dir":[0,1,0]}})).unwrap();
+    };
+    let full = 40.0 * 30.0 * 10.0;
+    // Blind 4 mm into the top (negative direction: into the material).
+    let mut s = plate();
+    on_top(&mut s);
+    s.execute("sketch.rectangle.two_point", &json!({"p0":[5,5],"p1":[15,15]})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"distance":4,"direction":"negative","operation":"cut"})).unwrap();
+    assert!((body_volume(&s, "Plate").unwrap() - (full - 400.0)).abs() < 1e-6, "blind");
+    // Through all, two profiles, one of them with a hole (a ring).
+    let mut s = plate();
+    on_top(&mut s);
+    s.execute("sketch.rectangle.two_point", &json!({"p0":[2,2],"p1":[8,8]})).unwrap();
+    s.execute("sketch.circle.center", &json!({"center":[25,15],"radius":6})).unwrap();
+    s.execute("sketch.circle.center", &json!({"center":[25,15],"radius":3})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"distance":4,"direction":"negative","operation":"cut"})).unwrap();
+    let ring = std::f64::consts::PI * (36.0 - 9.0) * 4.0;
+    let got = body_volume(&s, "Plate").unwrap();
+    assert!((got - (full - 144.0 - ring)).abs() < full * 2e-4, "two profiles, square and ring: {got}");
+    let st = s.model.state();
+    let b = &st.body("Plate").unwrap().body;
+    assert!(b.validity().is_empty());
+    assert!(b.contains(solidcraft_geom::Vec3::new(25.0, 15.0, 8.0)), "the ring's hole keeps its core");
+    assert!(!b.contains(solidcraft_geom::Vec3::new(29.5, 15.0, 8.0)), "the ring is cut");
+    // Through all with the ring: the core is cut free and kept as its own body, and nothing
+    // of the plate's material is lost or invented.
+    let mut s = plate();
+    on_top(&mut s);
+    s.execute("sketch.circle.center", &json!({"center":[25,15],"radius":6})).unwrap();
+    s.execute("sketch.circle.center", &json!({"center":[25,15],"radius":3})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"through_all":true,"direction":"negative","operation":"cut"})).unwrap();
+    let total: f64 = s.model.state().bodies.iter().map(|b| b.body.tessellate(1e-4).unwrap().measure().volume).sum();
+    let ring = std::f64::consts::PI * (36.0 - 9.0) * 10.0;
+    assert!((total - (full - ring)).abs() < full * 2e-4, "through all ring: {total}");
+    assert_eq!(s.model.state().bodies.len(), 2, "the freed core is a body of its own");
+    // Reversed: a sketch under the plate cutting up into it.
+    let mut s = plate();
+    s.execute("sketch.create", &json!({"plane":"XY"})).unwrap();
+    s.execute("sketch.rectangle.two_point", &json!({"p0":[5,5],"p1":[15,15]})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"distance":3,"direction":"positive","operation":"cut"})).unwrap();
+    assert!((body_volume(&s, "Plate").unwrap() - (full - 300.0)).abs() < 1e-6, "reversed");
+    // A cut that misses: the part as it was, and the reply says nothing was cut.
+    let mut s = plate();
+    s.execute("sketch.create", &json!({"plane":{"origin":[0,0,50],"x_dir":[1,0,0],"y_dir":[0,1,0]}})).unwrap();
+    s.execute("sketch.rectangle.two_point", &json!({"p0":[5,5],"p1":[15,15]})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    let r = s.execute("solid.extrude", &json!({"distance":5,"direction":"positive","operation":"cut"})).unwrap();
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("removed nothing")), "a cut that touches nothing must say so: {r}");
+    assert!((body_volume(&s, "Plate").unwrap() - full).abs() < 1e-6);
+}
+
+/// A cut with two candidate bodies and an explicit target only changes the target.
+#[test]
+fn extrude_cut_changes_only_its_explicit_target() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length":20,"width":20,"height":10,"body_name":"Left"})).unwrap();
+    s.execute("solid.box", &json!({"length":20,"width":20,"height":10,"corner":[20,0,0],"body_name":"Right","operation":"new"})).unwrap();
+    s.execute("sketch.create", &json!({"plane":{"origin":[0,0,10],"x_dir":[1,0,0],"y_dir":[0,1,0]}})).unwrap();
+    s.execute("sketch.rectangle.two_point", &json!({"p0":[15,5],"p1":[25,15]})).unwrap();
+    s.execute("sketch.finish", &json!({})).unwrap();
+    s.execute("solid.extrude", &json!({"through_all":true,"direction":"negative","operation":"cut","targets":["Right"]})).unwrap();
+    assert!((body_volume(&s, "Left").unwrap() - 4_000.0).abs() < 1e-6, "untargeted body untouched");
+    assert!((body_volume(&s, "Right").unwrap() - 3_500.0).abs() < 1e-6, "target cut");
+}
