@@ -415,7 +415,7 @@ pub fn centre_feedback(app: &SolveApp, d: &Dialog, painter: &egui::Painter, proj
     marker(at, t.accent);
     let note = crate::i18n::tr_label(hint);
     let pointer = app.viewport.mouse.unwrap_or(at);
-    let galley = painter.layout_no_wrap(note.to_string(), egui::FontId::proportional(12.0), t.text);
+    let galley = painter.layout_no_wrap(note.to_string(), egui::FontId::proportional(t.font_small), t.text);
     let rect = egui::Rect::from_min_size(pointer + egui::vec2(16.0, 14.0), galley.size() + egui::vec2(12.0, 6.0));
     painter.rect_filled(rect, t.radius_sm, t.panel);
     painter.rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
