@@ -247,3 +247,15 @@ jobs:
           tool: cargo-nextest
       - name: Test
         run: cargo nextest run --cargo-profile ci --profile ci --locked --no-tests=pass --lib --bins -p solidcraft-ui-egui -p solidcraft-io -p solidcraft -p solidcraft-cli
+      - name: Collect failed render pictures
+        if: failure()
+        run: |
+          mkdir -p failed-renders
+          cp -R "${TMPDIR:-/tmp}"/solidcraft-render-*-failed-* failed-renders/ 2>/dev/null || true
+          ls -R failed-renders
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: macos-failed-renders
+          path: failed-renders
+          if-no-files-found: ignore
