@@ -206,6 +206,24 @@ const NUCLEAR: Metrics = Metrics {
     panel_padding: 8.0,
     section: 13.0,
 };
+/// The quieter Nuclear ribbon (the `subtle_toolbar` preference, on by default): 36 point
+/// artwork on 80 point buttons, 72 to 100 wide, with 13.5 point labels and 12 point group names,
+/// so the commands still read at a glance without shouting over the model.
+const NUCLEAR_SUBTLE: Metrics = Metrics {
+    button: 80.0,
+    group: 108.0,
+    icon_button: 54.0,
+    icon_group: 80.0,
+    icon_width: 54.0,
+    icon: 36.0,
+    label_top: 48.0,
+    label: 13.5,
+    min_width: 72.0,
+    max_width: 100.0,
+    label_padding: 16.0,
+    panel_padding: 8.0,
+    section: 12.0,
+};
 /// The earlier Nuclear ribbon: 34 point artwork on 74 point buttons, 64 to 88 wide, with 13.5
 /// point labels.
 const COMFORTABLE: Metrics = Metrics {
@@ -242,6 +260,9 @@ const COMPACT: Metrics = Metrics {
 thread_local! {
     /// The density drawn now, per UI thread like the theme (set each frame from preferences).
     static DENSITY: std::cell::Cell<Density> = const { std::cell::Cell::new(Density::Comfortable) };
+    /// Whether the Nuclear density draws its quieter buttons (set each frame from preferences;
+    /// off by default so the tests keep the geometry they were written against).
+    static SUBTLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Windows shorter than this (logical points) draw the compact ribbon at either density.
@@ -252,8 +273,29 @@ pub fn set_density(density: Density) {
     DENSITY.set(density);
 }
 
+/// Draw the Nuclear density's quieter buttons from the next frame (`subtle_toolbar`).
+pub fn set_subtle(subtle: bool) {
+    SUBTLE.set(subtle);
+}
+
 fn metrics() -> Metrics {
-    DENSITY.get().metrics()
+    if subtle() { NUCLEAR_SUBTLE } else { DENSITY.get().metrics() }
+}
+
+/// Whether the quieter Nuclear ribbon is drawn now: dimmer labels and icons that brighten
+/// under the pointer, softer highlights and dividers.
+pub(crate) fn subtle() -> bool {
+    nuclear_hud() && SUBTLE.get()
+}
+
+/// How opaque a ribbon button's artwork is drawn: quieter at rest on the subtle ribbon, full
+/// under the pointer or while its command runs, faint when disabled.
+fn icon_opacity(enabled: bool, lit: bool) -> f32 {
+    match (enabled, lit) {
+        (false, _) => 0.35,
+        (true, false) if subtle() => 0.78,
+        _ => 1.0,
+    }
 }
 
 /// Whether Nuclear's large HUD is drawn now: the taller bars, the tab-row workspace drop-down and
@@ -1238,6 +1280,18 @@ fn ribbon_label_top(whole: Rect, height: f32) -> f32 {
     (whole.top() + metrics().label_top).min(whole.bottom() - BUTTON_LABEL_BOTTOM - height)
 }
 
+/// A ribbon button's label colour: on the subtle ribbon the secondary text at rest and the
+/// primary text under the pointer or while its command runs; otherwise the primary text.
+/// Disabled labels are dimmer still.
+fn button_ink(t: &Tokens, enabled: bool, lit: bool) -> Color32 {
+    match (enabled, subtle()) {
+        (false, false) => t.text_dim,
+        (false, true) => t.text_dim.lerp_to_gamma(t.toolbar, 0.45),
+        (true, true) if !lit => t.text_dim,
+        (true, _) => t.text,
+    }
+}
+
 /// Ribbon headings use the translated labels, with normal word casing instead of registry caps.
 fn ribbon_label(app: &SolveApp, label: &str) -> String {
     let label = crate::workspace::word_cased(app.tr_label(crate::workspace::tab_label(label)));
@@ -1786,14 +1840,22 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 }
                 let accent = crate::theme::TabAccent::for_tab(&t, &tab);
                 let family_open = family.is_some_and(|f| egui::Popup::is_id_open(ui.ctx(), ui.id().with(("family", f.label)).with("popup")));
-                if !finish
+                let pressed = !finish
                     && (resp.is_pointer_button_down_on()
                         || running.as_deref() == Some(selected.id)
                         || family_open
-                        || (selected.id == "view.shots_strip" && app.preferences.render_shots_strip))
-                {
+                        || (selected.id == "view.shots_strip" && app.preferences.render_shots_strip));
+                let hot = resp.hovered() && info.enabled;
+                if pressed && subtle() {
+                    // A soft tint and a short accent bar under the label, not a hard outline.
+                    painter.rect_filled(whole, t.radius_md, accent.soft.gamma_multiply(0.7));
+                    let bar = Rect::from_center_size(pos2(whole.center().x, whole.bottom() - 1.5), vec2((whole.width() * 0.4).min(28.0), 2.0));
+                    painter.rect_filled(bar, 1.0, accent.color);
+                } else if pressed {
                     painter.rect(whole, t.radius_sm, accent.soft, Stroke::new(1.0, accent.color), egui::StrokeKind::Inside);
-                } else if resp.hovered() && info.enabled {
+                } else if hot && subtle() {
+                    painter.rect_filled(whole, t.radius_md, t.toolbar.lerp_to_gamma(t.hover, 0.7));
+                } else if hot {
                     painter.rect_filled(whole, t.radius_sm, t.hover);
                 }
                 let icon = if selected.id == "sketch.finish" { "finish" } else { info.icon };
@@ -1802,7 +1864,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     pos2(br.center().x, whole.top() + if labels { 16.0 + shift / 2.0 } else { button_height / 2.0 }),
                     vec2(side, side),
                 );
-                icons::paint_icon(&painter, icon_rect, icon, if info.enabled { 1.0 } else { 0.35 });
+                icons::paint_icon(&painter, icon_rect, icon, icon_opacity(info.enabled, pressed || hot || finish));
                 let tr_label = app.tr_label(info.label).to_string();
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled() && info.enabled, &tr_label));
                 if ribbon_tooltip(app, resp, selected, info.disabled_reason.as_deref()).clicked() && info.enabled {
@@ -1823,7 +1885,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     // The title sits on the same line as the other buttons' labels.
                     if labels {
                         let title_y = whole.top() + 39.0 + shift;
-                        let galley = ribbon_button_galley(&painter, app.tr_label(f.label), ar.width() - 16.0, t.text);
+                        let galley = ribbon_button_galley(&painter, app.tr_label(f.label), ar.width() - 16.0, button_ink(&t, true, pressed || hot || arrow.hovered()));
                         painter.galley(pos2(ar.center().x - 4.0, title_y - galley.size().y / 2.0), galley, t.text);
                         dropdown_arrow(&painter, pos2(ar.right() - 6.0, title_y + 0.5), t.text_dim);
                     } else {
@@ -1839,7 +1901,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 } else if labels {
                     let button_label = crate::workspace::ribbon_button_label(selected);
                     let label = app.tr_label(if button_label == selected.label { info.label } else { button_label });
-                    let color = if info.enabled { t.text } else { t.text_dim };
+                    let color = button_ink(&t, info.enabled, pressed || hot);
                     let galley = ribbon_button_galley(&painter, label, whole.width() - m.label_padding, color);
                     painter.galley(pos2(whole.center().x, ribbon_label_top(whole, galley.size().y)), galley, t.text);
                 }
@@ -1933,7 +1995,14 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             let section_size = crate::theme::Tokens::get().font_caption.max(m.section);
             let font = if panel_open || hot { crate::fonts::semibold(section_size) } else { FontId::proportional(section_size) };
             let label_width = painter.layout_no_wrap(label.clone(), font, t.text_dim).size().x;
-            let ink = if panel_open { accent.ink } else { t.text_dim };
+            let ink = if panel_open {
+                accent.ink
+            } else if subtle() && !hot {
+                // Group names step back behind the commands they name.
+                t.text_dim.lerp_to_gamma(t.toolbar, 0.3)
+            } else {
+                t.text_dim
+            };
             ribbon_text(ui, lr.center() - vec2(if finish { 0.0 } else { 6.0 }, 0.0), &label, section_size, ink, panel_open || hot);
             if !finish {
                 dropdown_arrow(&painter, pos2(lr.center().x + label_width / 2.0 + 1.0, lr.center().y + 0.5), ink);
@@ -2050,7 +2119,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 }
             }
             px += width;
-            if nuclear_hud() {
+            if subtle() {
+                // A hairline that fades into the ribbon: the groups stay apart without bars.
+                painter.line_segment([pos2(px, top + 18.0), pos2(px, top + group_height - 18.0)], Stroke::new(1.0, t.toolbar.lerp_to_gamma(t.border, 0.55)));
+            } else if nuclear_hud() {
                 // A clear divider between groups, as in Nuclear's reference ribbon.
                 painter.line_segment([pos2(px, top + 10.0), pos2(px, top + group_height - 8.0)], Stroke::new(1.0, t.border));
             } else {
@@ -3790,17 +3862,34 @@ mod app_bar_tests {
         h.app.ui.layout = crate::shell::LayoutMode::Docked;
         h.frames(3);
         assert!(nuclear_hud());
-        assert_eq!((tab_row_height(), app_bar_height(), ribbon_height(true)), (40.0, 48.0, 159.0));
+        // The quieter buttons are the default; off, the bolder ribbon from before.
+        assert!(crate::prefs::Prefs::default().subtle_toolbar);
+        assert!(subtle());
+        assert_eq!((tab_row_height(), app_bar_height(), ribbon_height(true)), (40.0, 48.0, 149.0));
+        assert_eq!(metrics(), NUCLEAR_SUBTLE);
+        const { assert!(NUCLEAR_SUBTLE.icon < NUCLEAR.icon && NUCLEAR_SUBTLE.button < NUCLEAR.button) };
+        assert!(icon_opacity(true, false) < icon_opacity(true, true));
+        let t = Tokens::get();
+        assert_eq!((button_ink(&t, true, false), button_ink(&t, true, true)), (t.text_dim, t.text));
+        assert_ne!(button_ink(&t, false, false), button_ink(&t, true, false));
+        h.app.preferences.subtle_toolbar = false;
+        h.frames(2);
+        assert!(!subtle());
+        assert_eq!(ribbon_height(true), 159.0);
+        assert_eq!(metrics(), NUCLEAR);
+        assert_eq!((icon_opacity(true, false), button_ink(&t, true, false)), (1.0, t.text));
         assert_eq!(crate::ui_kit::tree_row_height(), 32.0);
         for density in [Density::Comfortable, Density::Compact] {
             h.app.preferences.toolbar_density = density;
             h.frames(2);
             assert!(!nuclear_hud(), "{density:?}");
+            assert!(!subtle(), "{density:?}");
             assert_eq!((tab_row_height(), app_bar_height()), (TAB_ROW_HEIGHT, APP_BAR_HEIGHT), "{density:?}");
             assert_eq!(crate::ui_kit::tree_row_height(), crate::ui_kit::TREE_ROW_HEIGHT, "{density:?}");
         }
         assert_eq!(ribbon_height(true), RIBBON_HEIGHT - COMFORTABLE.group + COMPACT.group);
         set_density(Density::Comfortable);
+        set_subtle(false);
     }
 
     /// Save writes on a worker thread: frames until it has finished.

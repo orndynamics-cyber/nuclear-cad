@@ -76,6 +76,11 @@ pub(super) fn interface(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
                     crate::scenario::publish_handle(&format!("prefs:toolbar_density:{}", density.id()), at);
                 }
             }
+            // The Nuclear ribbon's quieter buttons, or the bolder ones from before.
+            ui_kit::row(ui, "", |ui| {
+                let check = setting::subtle_toolbar(app, ui);
+                crate::scenario::publish_target("prefs:subtle_toolbar", check.rect);
+            });
             // Theme, density and the view's background back to Nuclear's; nothing else changes.
             ui_kit::row(ui, "", |ui| {
                 let restore = ui_kit::button(ui, app.tr("prefs.restore_appearance"), ui_kit::Button::Normal)
@@ -434,7 +439,7 @@ fn viewport_background_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 /// Restore appearance defaults: the theme, the view's colours and background, the logo and the
-/// ribbon's density and labels. Projects, pins, shortcuts and other preferences stay.
+/// ribbon's density, quieter buttons and labels. Projects, pins, shortcuts and other preferences stay.
 pub(crate) fn restore_appearance(app: &mut SolveApp) {
     let d = Prefs::default();
     app.preferences.theme_follow.clear();
@@ -451,5 +456,6 @@ pub(crate) fn restore_appearance(app: &mut SolveApp) {
     app.preferences.browser_full_height = d.browser_full_height;
     app.preferences.browser_width = d.browser_width;
     app.preferences.quiet_grid = d.quiet_grid;
+    app.preferences.subtle_toolbar = d.subtle_toolbar;
     app.styled = false;
 }
