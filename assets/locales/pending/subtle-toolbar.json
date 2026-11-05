@@ -1,0 +1,35 @@
+{
+  "ar": {
+    "prefs.subtle_toolbar": "أزرار شريط أدوات أهدأ"
+  },
+  "de": {
+    "prefs.subtle_toolbar": "Dezentere Werkzeugleisten-Schaltflächen"
+  },
+  "en": {
+    "prefs.subtle_toolbar": "Subtler toolbar buttons"
+  },
+  "en-GB": {
+    "prefs.subtle_toolbar": "Subtler toolbar buttons"
+  },
+  "fr": {
+    "prefs.subtle_toolbar": "Boutons de barre d’outils plus discrets"
+  },
+  "he": {
+    "prefs.subtle_toolbar": "כפתורי סרגל כלים עדינים יותר"
+  },
+  "ja": {
+    "prefs.subtle_toolbar": "ツールバーのボタンを控えめに"
+  },
+  "pt-BR": {
+    "prefs.subtle_toolbar": "Botões da barra de ferramentas mais sutis"
+  },
+  "ru": {
+    "prefs.subtle_toolbar": "Более сдержанные кнопки панели инструментов"
+  },
+  "vi": {
+    "prefs.subtle_toolbar": "Nút thanh công cụ nhẹ nhàng hơn"
+  },
+  "zh": {
+    "prefs.subtle_toolbar": "更柔和的工具栏按钮"
+  }
+}

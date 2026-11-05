@@ -2399,6 +2399,7 @@ impl SolveApp {
         // A short window gets the compact ribbon whatever the preference: the view keeps its room.
         let short = ctx.content_rect().height() < toolbar::SHORT_WINDOW;
         toolbar::set_density(if short { toolbar::Density::Compact } else { self.preferences.toolbar_density });
+        toolbar::set_subtle(self.preferences.subtle_toolbar);
         if !self.styled || theme::is_dark() != self.ui.dark || theme::vision() != self.preferences.color_vision {
             theme::set_dark(self.ui.dark);
             theme::set_vision(self.preferences.color_vision);

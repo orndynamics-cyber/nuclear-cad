@@ -1067,6 +1067,10 @@ preference_settings! {
     /// Outside a sketch the minor grid lines are faint (Nuclear's quieter grid); off, they are
     /// drawn at full strength as before. Inside a sketch they are always at full strength.
     quiet_grid: bool = true, PAGE_INTERFACE => check_id("prefs.quiet_grid");
+    /// The Nuclear ribbon's buttons are quieter: smaller artwork, dimmer labels and icons that
+    /// brighten under the pointer, softer dividers and highlights. Off, the bolder ribbon from
+    /// before is drawn.
+    subtle_toolbar: bool = true, PAGE_INTERFACE => check_id("prefs.subtle_toolbar");
     /// Where a dialog's OK and Cancel sit: under its inputs (the default) or in its title row (#6708).
     dialog_buttons: crate::ui_kit::DialogButtons = Default::default(), PAGE_INTERFACE;
     /// Where notices and offers stack: the view's bottom-right corner (the default) or the bottom

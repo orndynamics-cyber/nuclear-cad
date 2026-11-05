@@ -667,3 +667,76 @@ fn m_on_an_edge_moves_the_edge_by_rebuilding_its_faces() {
     assert!(h.app.dialog.is_none(), "a curved edge does not open Move Edge or Move/Copy");
     assert!(h.app.status.as_ref().is_some_and(|(_, _, error)| *error), "the reason is shown");
 }
+
+/// Free Move in the Local frame: picking the box's +X side as the pivot turns the triad so its
+/// Z is the face's normal. Typed values and drags are along the local axes; World is unchanged.
+#[test]
+fn local_frame_follows_the_pivot_face_and_moves_along_it() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    let mut app = SolveApp::new(s, Services::default());
+    app.start("solid.move");
+    let mut d = app.dialog.clone().unwrap();
+    d.kind = kind(FREE, &app.session.doc);
+    d.inputs = inputs(FREE);
+    d.inputs[0].items = vec![Sel::Body { name: "Body1".into() }];
+    let side = (0..12)
+        .find_map(|i| {
+            let (c, n) = crate::dialogs::planar_face(&app.session, "Body1", i)?;
+            (n.dot(Vec3::X) > 0.999).then_some((i, c))
+        })
+        .expect("the box has a +X face");
+    d.inputs[1].items = vec![Sel::Face { body: "Body1".into(), index: side.0, point: side.1 }];
+    assert!(frame(&app, &d).is_none(), "World is the default");
+
+    d.extra.insert("frame".into(), json!("local"));
+    let f = frame(&app, &d).expect("a face gives the local frame");
+    assert!((f[2] - Vec3::X).len() < 1e-9, "Z is the face's normal: {f:?}");
+    assert!((f[0].cross(f[1]) - f[2]).len() < 1e-9, "right-handed");
+    let t = triad(&app, &d).unwrap();
+    assert!((t.axes[2] - Vec3::X).len() < 1e-9, "the triad turns with the frame");
+
+    // Typed Z moves along the face's normal.
+    if let Kind::Move { z, .. } = &mut d.kind {
+        *z = "5 mm".into();
+    }
+    let p = params(&app, &d).unwrap();
+    let tr: Vec<f64> =
+        p["translate"].as_array().unwrap().iter().map(|v| v.as_str().map_or_else(|| v.as_f64().unwrap(), |s| len(&app, s).unwrap())).collect();
+    assert!((tr[0] - 5.0).abs() < 1e-6 && tr[1].abs() < 1e-6 && tr[2].abs() < 1e-6, "{tr:?}");
+
+    // A drag along the local Z arrow writes the local Z value.
+    if let Kind::Move { z, .. } = &mut d.kind {
+        *z = "0 mm".into();
+    }
+    drag(&app, &mut d, Drag { handle: gizmo::Handle::Axis(2), change: Change::Translate(Vec3::X * 3.0), started: true, done: true });
+    let Kind::Move { x, y, z, .. } = &d.kind else { panic!("not a move") };
+    assert_eq!((len(&app, x).unwrap(), len(&app, y).unwrap(), len(&app, z).unwrap()), (0.0, 0.0, 3.0));
+
+    // Turning about the local Z turns about the face's normal.
+    if let Kind::Move { z, rz, .. } = &mut d.kind {
+        *z = "0 mm".into();
+        *rz = "90 deg".into();
+    }
+    let p = params(&app, &d).unwrap();
+    let a: Vec<f64> = p["axis"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((a[0].abs() - 1.0).abs() < 1e-9, "about X in the world: {a:?}");
+
+    // A vertex pick has no direction: Local stays on the world axes and says why.
+    d.inputs[1].items = vec![Sel::Vertex { body: "Body1".into(), point: Vec3::ZERO }];
+    assert!(frame(&app, &d).is_none());
+}
+
+#[test]
+fn local_frames_are_square_and_right_handed() {
+    for v in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::Z, Vec3::new(1.0, 2.0, 3.0)] {
+        for f in [frame_from_z(v).unwrap(), frame_from_x(v).unwrap()] {
+            for i in 0..3 {
+                assert!((f[i].len() - 1.0).abs() < 1e-12);
+                assert!(f[i].dot(f[(i + 1) % 3]).abs() < 1e-12);
+            }
+            assert!((f[0].cross(f[1]) - f[2]).len() < 1e-12, "{v:?}: {f:?}");
+        }
+    }
+    assert!((frame_from_x(Vec3::Y).unwrap()[2] - Vec3::Z).len() < 1e-12, "an edge along Y keeps Z up");
+}

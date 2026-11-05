@@ -840,6 +840,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
             extra_options(ui, "move_options", &mut d.extra, &[("Create Copy", "copy")]);
             if free {
                 crate::dialogs_move::pivot_row(app, d, ui);
+                crate::dialogs_move::frame_row(app, d, ui);
             }
         }
         Kind::Primitive { cmd, fields, operation, at, .. } => {
