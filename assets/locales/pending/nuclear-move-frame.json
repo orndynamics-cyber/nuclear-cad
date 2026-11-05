@@ -1,0 +1,56 @@
+{
+  "ar": {
+    "move.frame": "الإطار",
+    "move.frame_local": "محلي",
+    "move.frame_needs_pick": "محلي يتبع اختيار المحور: يصبح عمود الوجه Z، والحافة المستقيمة X، ومحور الدائرة Z. حتى ذلك الحين يبقى المؤشر الثلاثي على محاور العالم.",
+    "move.frame_world": "العالم"
+  },
+  "en": {
+    "move.frame": "Frame",
+    "move.frame_local": "Local",
+    "move.frame_needs_pick": "Local follows the Pivot pick: a face's normal becomes Z, a straight edge X, a circle's axis Z. Until then the triad stays on the world axes.",
+    "move.frame_world": "World"
+  },
+  "en-GB": {
+    "move.frame": "Frame",
+    "move.frame_local": "Local",
+    "move.frame_needs_pick": "Local follows the Pivot pick: a face's normal becomes Z, a straight edge X, a circle's axis Z. Until then the triad stays on the world axes.",
+    "move.frame_world": "World"
+  },
+  "he": {
+    "move.frame": "מערכת צירים",
+    "move.frame_local": "מקומית",
+    "move.frame_needs_pick": "מקומית עוקבת אחר בחירת הציר: הנורמל של פאה הופך ל-Z, קצה ישר ל-X, ציר של מעגל ל-Z. עד אז המשולש נשאר על צירי העולם.",
+    "move.frame_world": "עולם"
+  },
+  "ja": {
+    "move.frame": "座標系",
+    "move.frame_local": "ローカル",
+    "move.frame_needs_pick": "ローカルはピボットの選択に従います。面の法線が Z、直線エッジが X、円の軸が Z になります。それまではトライアドはワールド軸のままです。",
+    "move.frame_world": "ワールド"
+  },
+  "pt-BR": {
+    "move.frame": "Referencial",
+    "move.frame_local": "Local",
+    "move.frame_needs_pick": "Local segue a escolha do Pivô: a normal de uma face vira Z, uma aresta reta vira X, o eixo de um círculo vira Z. Até lá o tripé fica nos eixos do mundo.",
+    "move.frame_world": "Mundo"
+  },
+  "ru": {
+    "move.frame": "Система координат",
+    "move.frame_local": "Локальная",
+    "move.frame_needs_pick": "Локальная следует выбору опорной точки: нормаль грани становится Z, прямое ребро — X, ось окружности — Z. До этого триада остаётся на мировых осях.",
+    "move.frame_world": "Мировая"
+  },
+  "vi": {
+    "move.frame": "Hệ trục",
+    "move.frame_local": "Cục bộ",
+    "move.frame_needs_pick": "Cục bộ theo lựa chọn Tâm xoay: pháp tuyến của mặt thành Z, cạnh thẳng thành X, trục của đường tròn thành Z. Đến lúc đó bộ ba trục vẫn theo trục thế giới.",
+    "move.frame_world": "Thế giới"
+  },
+  "zh": {
+    "move.frame": "坐标系",
+    "move.frame_local": "局部",
+    "move.frame_needs_pick": "局部跟随枢轴的选择：面的法向成为 Z，直边成为 X，圆的轴成为 Z。在此之前三轴仍沿世界坐标轴。",
+    "move.frame_world": "世界"
+  }
+}

@@ -283,6 +283,109 @@ pub(crate) fn pivot_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
     }
 }
 
+/// Free Move's frame: World (the values and the triad along X, Y and Z) or Local, along the
+/// pivot pick: a face's normal is Z, a straight edge is X, a circle's axis is Z. Kept in `extra`
+/// as `frame`. Switching it moves nothing until a value is typed or the triad dragged.
+pub(crate) fn frame_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
+    let mut i = usize::from(local_asked(d));
+    let options = [crate::i18n::tr("move.frame_world"), crate::i18n::tr("move.frame_local")];
+    let labels: Vec<&str> = options.iter().map(|s| s.as_ref()).collect();
+    let changed = crate::dialogs::form_row(ui, "move.frame", |ui| {
+        crate::ui_kit::segmented(
+            ui,
+            &mut i,
+            &labels,
+            crate::ui_kit::Segments { targets: &["move:frame_world", "move:frame_local"], small: true, ..Default::default() },
+        )
+    });
+    if changed {
+        if i == 1 {
+            d.extra.insert("frame".into(), json!("local"));
+        } else {
+            d.extra.remove("frame");
+        }
+    }
+    if local_asked(d) && frame(app, d).is_none() {
+        crate::ui_kit::text(ui, crate::i18n::tr("move.frame_needs_pick"), crate::ui_kit::Text::Hint("move:frame_hint"));
+    }
+}
+
+/// Whether the Local frame was chosen (it applies once the pivot pick gives it a direction).
+fn local_asked(d: &Dialog) -> bool {
+    matches!(d.kind, Kind::Move { mode: FREE, .. }) && d.extra.get("frame").and_then(Value::as_str) == Some("local")
+}
+
+/// The local frame Free Move works in, when Local is chosen and the pivot pick has a direction:
+/// X, Y and Z, orthonormal and right-handed. None means the world axes.
+pub(crate) fn frame(app: &SolveApp, d: &Dialog) -> Option<[Vec3; 3]> {
+    if !local_asked(d) {
+        return None;
+    }
+    let s = items(d, 1).first()?;
+    let turn = |v: Vec3| match chain(d) {
+        Some(c) if on_moved(d, s) => apply_vector(&c, v),
+        _ => v,
+    };
+    match s {
+        Sel::Face { body, index, point } => {
+            let n =
+                crate::dialogs::planar_face(&app.session, body, *index).map(|(_, n)| n).or_else(|| face_normal_near(app, body, *index, *point))?;
+            frame_from_z(turn(n))
+        }
+        Sel::Edge { body, index, .. } => {
+            let st = app.session.world_state();
+            if let Some((_, axis, _)) = crate::dialogs::edge_circle_in(&st, body, *index) {
+                return frame_from_z(turn(axis));
+            }
+            let m = st.body(body)?.mesh();
+            let e = m.edges.get(*index)?;
+            let (a, b) = (*e.first()?, *e.last()?);
+            let dir = (b - a).normalized()?;
+            e.iter().all(|p| (*p - a).cross(dir).len() < 1e-6 * (1.0 + (b - a).len())).then_some(())?;
+            frame_from_x(turn(dir))
+        }
+        _ => None,
+    }
+}
+
+/// A frame whose Z is `z`; X is the world axis least along `z`, made square to it.
+pub(crate) fn frame_from_z(z: Vec3) -> Option<[Vec3; 3]> {
+    let z = z.normalized()?;
+    let w = least_along(z);
+    let x = (w - z * w.dot(z)).normalized()?;
+    Some([x, z.cross(x), z])
+}
+
+/// A frame whose X is `x`; Z is the world axis least along `x` (Z when it can be), made square.
+pub(crate) fn frame_from_x(x: Vec3) -> Option<[Vec3; 3]> {
+    let x = x.normalized()?;
+    let w = if x.dot(Vec3::Z).abs() < 0.9 { Vec3::Z } else { least_along(x) };
+    let z = (w - x * w.dot(x)).normalized()?;
+    Some([x, z.cross(x), z])
+}
+
+fn least_along(v: Vec3) -> Vec3 {
+    [Vec3::X, Vec3::Y, Vec3::Z].into_iter().min_by(|a, b| a.dot(v).abs().total_cmp(&b.dot(v).abs())).unwrap_or(Vec3::X)
+}
+
+/// Local values `v` along the frame's axes, as a world vector.
+fn to_world(f: &[Vec3; 3], v: Vec3) -> Vec3 {
+    f[0] * v.x + f[1] * v.y + f[2] * v.z
+}
+
+/// The normal of a curved face's mesh triangle nearest the picked point.
+fn face_normal_near(app: &SolveApp, body: &str, face: usize, p: Vec3) -> Option<Vec3> {
+    let st = app.session.world_state();
+    let m = st.body(body)?.mesh();
+    m.triangles
+        .iter()
+        .zip(&m.tri_face)
+        .filter(|(_, tf)| **tf as usize == face)
+        .filter_map(|(t, _)| m.tri(t))
+        .min_by(|a, b| ((a[0] + a[1] + a[2]) / 3.0).dist(p).total_cmp(&((b[0] + b[1] + b[2]) / 3.0).dist(p)))
+        .and_then(|[a, b, c]| (b - a).cross(c - a).normalized())
+}
+
 /// Back to turning about the bodies' centre: the pivot pick and any kept pivot go.
 pub(crate) fn reset_pivot(d: &mut Dialog) {
     if let Some(input) = d.inputs.get_mut(1) {
@@ -386,6 +489,22 @@ fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
     let mut p = json!({ "bodies": bodies });
     match *mode {
         TRANSLATE => p["translate"] = json!([x, y, z]),
+        FREE if let Some(f) = frame(app, d) => {
+            // The values are along and about the local axes: the move in the world is the same
+            // turn about the pivot and the same shift, carried into the frame.
+            let a = [ang(app, rx)?, ang(app, ry)?, ang(app, rz)?];
+            let t = to_world(&f, Vec3::new(len(app, x)?, len(app, y)?, len(app, z)?));
+            let r = gizmo::mul(&gizmo::mul(&gizmo::rotation(f[2], a[2]), &gizmo::rotation(f[1], a[1])), &gizmo::rotation(f[0], a[0]));
+            let (axis, th) = gizmo::axis_angle(&r);
+            if th.abs() > 1e-12 {
+                let piv = pivot(app, d).ok_or("select bodies first")?;
+                p["translate"] = num(piv - gizmo::apply(&r, piv) + t);
+                p["axis"] = json!([axis.x, axis.y, axis.z]);
+                p["angle"] = json!(deg(th));
+            } else {
+                p["translate"] = num(t);
+            }
+        }
         FREE => {
             let a = [ang(app, rx)?, ang(app, ry)?, ang(app, rz)?];
             let turned: Vec<usize> = (0..3).filter(|i| a[*i].abs() > 1e-12).collect();
@@ -478,7 +597,12 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
         return None;
     }
     let t = Vec3::new(len(app, x).unwrap_or(0.0), len(app, y).unwrap_or(0.0), len(app, z).unwrap_or(0.0));
-    Some(gizmo::Triad { center: pivot(app, d)? + t, translate: true, rotate: *mode == FREE })
+    let f = frame(app, d);
+    let mut triad = gizmo::Triad::world(pivot(app, d)? + f.map_or(t, |f| to_world(&f, t)), true, *mode == FREE);
+    if let Some(f) = f {
+        triad.axes = f;
+    }
+    Some(triad)
 }
 
 /// Rotate's ring lies on the selected axis, level with the picked bodies' centre.
@@ -539,9 +663,12 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag) {
         d.extra.insert("drag0".into(), json!(v));
     }
     let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let local = frame(app, d);
     let Kind::Move { x, y, z, rx, ry, rz, .. } = &mut d.kind else { return };
     match g.change {
         Change::Translate(t) => {
+            // A local triad's drag is a shift along its own axes.
+            let t = local.map_or(t, |f| Vec3::new(t.dot(f[0]), t.dot(f[1]), t.dot(f[2])));
             *x = crate::length_input::model(&app.session.doc, v0[0] + t.x);
             *y = crate::length_input::model(&app.session.doc, v0[1] + t.y);
             *z = crate::length_input::model(&app.session.doc, v0[2] + t.z);

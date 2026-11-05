@@ -161,7 +161,7 @@ Audit of threads, selection, Sketch exit, preselection, Cut, expressions, Combin
 | Relative edits `/2`, `*3`, `+=`, `-=` | Missing | Implemented, tested | `relative_edit.rs` (`slash_two_halves_the_value_once`) |
 | Combine join/cut/intersect, Keep Tools, 12000/4000/4000 | Partial (no-overlap cut reported success) | Fixed, tested | `combine_offset_cubes_gives_the_textbook_volumes`, `combine_without_overlap_explains_itself_and_keeps_the_model` |
 | Context-sensitive M (face, edge, body) | Verified (earlier stage) | Verified | `m_on_a_face_edits_the_face_and_never_moves_its_body`, `m_on_an_edge_moves_the_edge_by_rebuilding_its_faces` |
-| Move: editable pivot, Reset Pivot, step presets, point-to-point | Partial | Partial | Pivot row with Reset Pivot; edge midpoint pivot; step presets and point-to-point exist; no World/Local frame toggle or rotated triad |
+| Move: editable pivot, Reset Pivot, step presets, point-to-point, World/Local frame | Partial | Implemented, tested | Pivot row with Reset Pivot; edge midpoint pivot; step presets and point-to-point; Frame row (World / Local): Local turns the triad to the pivot pick (a face's normal is Z, a straight edge X, a circle's axis Z) and typed values, drags and turns go along those axes (`local_frame_follows_the_pivot_face_and_moves_along_it`) |
 
 ## 21. Acceptance tests covered so far
 
