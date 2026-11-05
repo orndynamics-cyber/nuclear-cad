@@ -1,17 +1,26 @@
-//! The Help menu (the ? button on the application bar): Documentation (the online book), About
-//! SolidCraft (version, commit, build date, licences, attributions, fonts), the keyboard shortcuts
-//! (read only), Messages (every status message of the run, #2763), and Report an Issue, which
-//! opens a local editable report draft.
+//! The Help menu (the ? button on the application bar): Documentation (when the build names
+//! Nuclear's documentation site, `NUCLEAR_DOCS_URL`), About
+//! Nuclear (version, commit, build date, licences, attributions, fonts), the keyboard shortcuts
+//! (read only), Messages (every status message of the run, #2763), Crash Reports (kept on this
+//! computer) and Check for Updates. Nothing here sends a report anywhere.
 
 use crate::SolveApp;
 use crate::ui_kit;
 use crate::ui_kit::{Container, Surface};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// This build's version (the release's `SOLIDCRAFT_VERSION`, as `update::current_version`).
+pub const VERSION: &str = match option_env!("SOLIDCRAFT_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 pub const COMMIT: &str = env!("SOLIDCRAFT_COMMIT");
 pub const BUILD_DATE: &str = env!("SOLIDCRAFT_BUILD_DATE");
-/// The user and developer guide (docs/book, published by .github/workflows/pages.yml).
-pub const DOCS_URL: &str = "https://docs.solidcraft.io/";
+/// Nuclear's documentation site, fixed when the release is built (`NUCLEAR_DOCS_URL`, HTTPS on a
+/// Nuclear domain). Without it Help has no Documentation item: the app never sends users to the
+/// upstream project's site or its source repository.
+pub fn docs_url() -> Option<&'static str> {
+    option_env!("NUCLEAR_DOCS_URL").filter(|u| u.starts_with("https://"))
+}
 const ATTRIBUTION: &str = include_str!("../../../ATTRIBUTION.md");
 use solidcraft_engine::licences::{LICENSE_APACHE, LICENSE_MIT, NOTICE, THIRD_PARTY};
 
@@ -25,7 +34,7 @@ pub struct HelpState {
     pub gpu: Option<String>,
 }
 
-/// One line per fact, for bug reports.
+/// One line per fact, for the About window's Copy diagnostic information (stays local).
 pub fn diagnostics(app: &SolveApp) -> String {
     let renderer = if app.viewport.gpu.is_some() { "GPU" } else { "CPU" };
     format!(
@@ -40,20 +49,23 @@ pub fn diagnostics(app: &SolveApp) -> String {
     )
 }
 
-/// Whether a Help menu item can run now: behind an open bug report, the items that open a
-/// window would cover it (#7188). Report an Issue… shows the report.
-pub fn available(app: &SolveApp, item: &str) -> bool {
-    app.issue_report.draft.is_none() || !matches!(item, "about" | "shortcuts" | "messages" | "crashes" | "connect")
+/// Whether a Help menu item can run now.
+pub fn available(_app: &SolveApp, item: &str) -> bool {
+    item != "docs" || docs_url().is_some()
 }
 
-/// Run a Help menu item: `docs`, `about`, `shortcuts`, `messages`, `report`, `crashes`, `connect`, `install_cli` (macOS).
+/// Run a Help menu item: `docs`, `about`, `shortcuts`, `messages`, `crashes`, `updates`, `connect`, `install_cli` (macOS).
 pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
     app.help.menu = false;
     if !available(app, item) {
         return;
     }
     match item {
-        "docs" => ctx.open_url(egui::OpenUrl::new_tab(DOCS_URL)),
+        "docs" => {
+            if let Some(url) = docs_url() {
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
         "about" => app.help.about = true,
         "shortcuts" => {
             app.keymap.open = true;
@@ -66,11 +78,7 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
             app.set_status(msg, error);
         }
         "messages" => app.messages.open = true,
-        "report" => {
-            let dialog = app.dialog.clone();
-            let error = dialog.as_ref().and_then(|d| d.error.clone()).or_else(|| app.preview.error.clone());
-            crate::issue_report::begin(app, ctx, dialog.as_ref(), error.as_deref());
-        }
+        "updates" => crate::update::open_panel(app, ctx),
         _ => {}
     }
 }
@@ -132,13 +140,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
                         ("about", "About Nuclear", "help"),
                         ("shortcuts", "Keyboard Shortcuts", "list"),
                         ("messages", "Messages…", "list"),
-                        ("report", "Report an Issue…", "bug_report"),
                         ("crashes", "Crash Reports…", "status_error"),
+                        ("updates", "Check for Updates…", "update"),
                         ("connect", "Connect AI assistants…", "settings"),
                         ("install_cli", "Install solidcraft-cli command", "settings"),
                     ]
                     .into_iter()
-                    .filter(|(id, ..)| *id != "install_cli" || cfg!(target_os = "macos"))
+                    .filter(|(id, ..)| (*id != "install_cli" || cfg!(target_os = "macos")) && available(app, id))
                     {
                         let item = crate::context_menu::Item::action(id, label, icon).on_if(available(app, id));
                         if crate::context_menu::list_row(ui, &item).is_some() {

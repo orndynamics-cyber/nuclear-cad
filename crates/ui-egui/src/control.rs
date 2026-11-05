@@ -32,7 +32,9 @@
 //! - `ui.window {action: minimize|maximize|restore|toggle|close}`: what the title bar's buttons do
 //! - `ui.confirm {accept?}`: the Delete confirmation (without `accept`: what it lists)
 //! - `ui.shortcut {command, key?, replace?}`: a command's key, or bind one ("" clears)
-//! - `ui.help {item?: about|shortcuts|report}`: the Help menu; returns the version and diagnostics
+//! - `ui.help {item?: about|shortcuts|crashes|updates}`: the Help menu; returns the version and diagnostics
+//! - `ui.update {action?: open|close|check|install|cancel}`: the update status and panel
+//!   (docs/nuclear/updates.md); returns the status, versions, last check and progress
 //! - `ui.prefs {...}`: the preferences (default_units, nav, zoom_reverse, orbit_around, msaa,
 //!   length_decimals, angle_decimals); returns them all
 //! - `ui.capture {action?: capture|revert|cancel}`: the Capture Position question
@@ -1049,9 +1051,10 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value) ->
             None => ok(json!({"question": app.tree.capture_prompt, "pending_moves": app.session.pending_moves.len()})),
         },
         "ui.prefs" => wrap(crate::prefs::control(app, p)),
+        "ui.update" => ok(crate::update::control(app, ctx, p)),
         "ui.agent_chat" => wrap(crate::agent_chat::control(app, ctx, p)),
         "ui.help" => match s("item") {
-            Some(i @ ("about" | "shortcuts" | "report" | "crashes")) => {
+            Some(i @ ("about" | "shortcuts" | "crashes" | "updates")) => {
                 crate::help::run(app, ctx, i);
                 ok(
                     json!({"diagnostics": crate::help::diagnostics(app), "version": crate::help::VERSION, "commit": crate::help::COMMIT, "built": crate::help::BUILD_DATE}),
@@ -1645,6 +1648,9 @@ mod tests {
         (std::fs::read(path).unwrap(), renderer)
     }
 
+    /// The most a channel may differ between two renders of the same scene (see `same` below).
+    const RENDER_NOISE: u8 = 3;
+
     /// A model render draws the ground grid (it cuts through a part that straddles Z 0) and the
     /// origin's axes as the window does, by the Grid and Origin switches, and `grid` and `axes`
     /// in the request say otherwise for that render.
@@ -1679,8 +1685,21 @@ mod tests {
         }
         // A picture that is not the one expected: both are kept, with how much they differ, so a
         // failure that does not come back on a rerun still leaves its evidence.
+        // Two renders of the same scene can come back a level or two apart in some channels on
+        // a GPU that does not round the same way twice (the Intel Mac runners' Metal driver); what
+        // the switches change (the grid, the axes) differs by far more than that.
         let same = |step: &str, got: Vec<u8>, want: &Vec<u8>| {
             if got == *want {
+                return;
+            }
+            let delta = match (image::load_from_memory(&got), image::load_from_memory(want)) {
+                (Ok(a), Ok(b)) if a.width() == b.width() && a.height() == b.height() => {
+                    let (a, b) = (a.to_rgba8(), b.to_rgba8());
+                    a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).max()
+                }
+                _ => None,
+            };
+            if delta.is_some_and(|d| d <= RENDER_NOISE) {
                 return;
             }
             let kept = std::env::temp_dir().join(format!("solidcraft-render-guides-failed-{}", std::process::id()));
@@ -1690,7 +1709,12 @@ mod tests {
             let differ = match (image::load_from_memory(&got), image::load_from_memory(want)) {
                 (Ok(a), Ok(b)) if a.width() == b.width() && a.height() == b.height() => {
                     let (a, b) = (a.to_rgba8(), b.to_rgba8());
-                    format!("{} of {} pixels differ", a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count(), a.width() * a.height())
+                    format!(
+                        "{} of {} pixels differ, by up to {} levels",
+                        a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count(),
+                        a.width() * a.height(),
+                        delta.unwrap_or(0)
+                    )
                 }
                 (Ok(a), Ok(b)) => format!("{}×{} against {}×{}", a.width(), a.height(), b.width(), b.height()),
                 _ => "a picture does not decode".to_string(),

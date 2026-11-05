@@ -369,6 +369,6 @@ impl Container {
     }
 
     fn input_enabled(self) -> bool {
-        self.surface == Surface::InputShield || !crate::issue_report::cad_input_blocked()
+        self.surface == Surface::InputShield || !crate::input_shield::cad_input_blocked()
     }
 }

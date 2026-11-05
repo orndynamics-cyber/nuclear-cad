@@ -103,10 +103,13 @@ impl NativeMenu {
             ("docs", "Documentation"),
             ("shortcuts", "Keyboard Shortcuts"),
             ("messages", "Messages\u{2026}"),
-            ("report", "Report an Issue\u{2026}"),
             ("crashes", "Crash Reports\u{2026}"),
+            ("updates", "Check for Updates\u{2026}"),
             ("install_cli", "Install solidcraft-cli command"),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(action, _)| solidcraft_ui_egui::help::available(app, action))
+        {
             let item = MenuItem::new(app.tr_label(label), true, None);
             help.append(&item)?;
             help_actions.push((item, action));

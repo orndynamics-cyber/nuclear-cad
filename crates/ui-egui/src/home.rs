@@ -616,7 +616,6 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         && !app.storage.open
         && !app.help.menu
         && !egui::Popup::is_any_open(ui.ctx())
-        && app.issue_report.draft.is_none()
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         app.home.open = false;
@@ -628,7 +627,6 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         && !app.help.about
         && !app.crashes.open
         && !egui::Popup::is_any_open(ui.ctx())
-        && app.issue_report.draft.is_none()
         && !crate::documents::active_is_blank(app)
     {
         let save_as = egui::Modifiers { command: true, shift: true, ..Default::default() };

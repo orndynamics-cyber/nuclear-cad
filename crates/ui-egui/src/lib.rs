@@ -94,9 +94,9 @@ mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
 pub mod inference;
+pub mod input_shield;
 pub mod insert_handles;
 pub mod install;
-pub mod issue_report;
 pub mod joint_drag;
 pub mod keymap;
 mod length_input;
@@ -418,8 +418,9 @@ pub struct Services {
     pub graphics_adapters: Vec<(String, String)>,
     /// HTTPS GET for the update check (`update`); None: never check (browser, tests).
     pub http_get: Option<update::HttpGet>,
-    /// HTTPS download to a file, with progress, for one-click updates (`update::install`).
-    pub http_download: Option<update::install::HttpDownload>,
+    /// HTTPS download to a file, resuming a partial one, with progress, for one-click updates
+    /// (`update::stage`).
+    pub http_download: Option<update::HttpDownload>,
     /// The browser's offer to install the web app (`install`); None: no Install button (desktop).
     pub install_app: Option<install::InstallApp>,
     /// Hand a design's bytes to the user as a downloaded file (name, bytes); the browser build's
@@ -516,8 +517,6 @@ pub struct SolveApp {
     pub help: help::HelpState,
     /// Every status message of this run, for the Messages window ([`messages`], #2763).
     pub messages: messages::Messages,
-    /// An editable local issue draft and optional captured app frame.
-    pub issue_report: issue_report::ReportState,
     /// The Crash Reports window.
     pub crashes: crash_ui::CrashUi,
     pub problems: problems_ui::ProblemsUi,
@@ -743,7 +742,6 @@ impl SolveApp {
             keymap: keymap::Keymap::default(),
             help: help::HelpState::default(),
             messages: messages::Messages::default(),
-            issue_report: issue_report::ReportState::default(),
             crashes: crash_ui::CrashUi::default(),
             problems: problems_ui::ProblemsUi::default(),
             updater: update::Updater::default(),
@@ -2444,10 +2442,9 @@ impl SolveApp {
         if !self.synthetic.is_empty() {
             ctx.request_repaint();
         }
-        issue_report::tick(self, ctx);
         self.collect_screenshots(ctx);
         self.issue_screenshots(ctx);
-        if self.issue_report.draft.is_none() && self.file_picker.is_none() {
+        if self.file_picker.is_none() {
             // Completion owns its keys before either CAD shortcuts or text editors see them.
             if !keymap::capturing(self) {
                 expression_complete::begin_frame(ctx);
@@ -2459,7 +2456,7 @@ impl SolveApp {
         recovery_ui::tick(self);
         open_elsewhere::tick(self, ctx);
         update::tick(self, ctx);
-        if self.issue_report.draft.is_none() && self.file_picker.is_none() {
+        if self.file_picker.is_none() {
             // Files dropped on the theme Import tile are themes (#8226).
             prefs::take_theme_drops(self, ctx);
             // Files dropped on the agent chat attach to its next message instead.
@@ -2474,11 +2471,9 @@ impl SolveApp {
         control::publish_design(self, &control::DESIGN_WATCH);
     }
 
-    /// The frame's input before the app reads it: synthetic events, then what is typed while a
-    /// capture hides the report waits for it (the control channel's typing too).
+    /// The frame's input before the app reads it: the control channel's synthetic events.
     pub fn raw_input_hook(&mut self, raw: &mut egui::RawInput) {
         self.synthetic_input(raw);
-        issue_report::hold_input(self, raw);
     }
 
     /// Inject synthetic events (one pointer event per frame).
@@ -2544,16 +2539,13 @@ impl SolveApp {
         }
         let _language = crate::i18n::scope(&self.preferences.language);
         let mut report_input = None;
-        issue_report::CadInput::block(self, ui, &mut report_input);
+        input_shield::CadInput::block(self, ui, &mut report_input);
         self.cad_ui(ui, &mut report_input);
         drop(report_input);
         // After everything else, on every page (the start page too, which returns early from
         // `cad_ui`): the window's edges resize it (#1381).
         if self.custom_titlebar && !self.native_resize_border {
             titlebar::resize_zones(ui);
-        }
-        if self.file_picker.is_none() {
-            issue_report::show(self, ui.ctx());
         }
         if !self.home.open {
             agent_cursor::paint(self, ui.ctx());
@@ -2566,7 +2558,7 @@ impl SolveApp {
         frame_watch::end(self);
     }
 
-    fn cad_ui(&mut self, ui: &mut egui::Ui, report_input: &mut Option<issue_report::CadInput>) {
+    fn cad_ui(&mut self, ui: &mut egui::Ui, report_input: &mut Option<input_shield::CadInput>) {
         if self.embedded {
             self.ui.layout = shell::LayoutMode::Docked;
             self.home.open = false;
@@ -2584,7 +2576,7 @@ impl SolveApp {
         if !self.embedded {
             toolbar::app_bar(self, ui);
         }
-        issue_report::CadInput::block(self, ui, report_input);
+        input_shield::CadInput::block(self, ui, report_input);
         file_load::show(self, ui.ctx());
         open_meshing::show(self, ui.ctx());
         documents::prompt(self, ui.ctx());
@@ -2712,7 +2704,7 @@ impl SolveApp {
         // Before the dialog: a click on the view's OK or Cancel is for this frame's dialog.
         view_confirm::show(self, ui.ctx());
         dialogs::show(self, ui.ctx());
-        issue_report::CadInput::block(self, ui, report_input);
+        input_shield::CadInput::block(self, ui, report_input);
         sketch_palette::show(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         params_dialog::show(self, ui.ctx());
@@ -2871,7 +2863,7 @@ impl SolveApp {
                 true
             }
         });
-        if self.pending_shots.is_empty() && !issue_report::pending(self) {
+        if self.pending_shots.is_empty() {
             return;
         }
         let events: Vec<_> = ctx.input(|i| {
@@ -2888,7 +2880,6 @@ impl SolveApp {
                 .collect()
         });
         for (token, image) in events {
-            issue_report::receive(self, token, image.clone());
             if let Some(i) = self.pending_shots.iter().position(|(t, ..)| *t == token) {
                 let (_, path, reply, _) = self.pending_shots.remove(i);
                 self.shot_chat_turns.remove(&token);

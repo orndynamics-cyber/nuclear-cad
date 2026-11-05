@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# Signs Nuclear's release manifests (MIT); release tooling only, never shipped in the app.
+minisign = "0.7"
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

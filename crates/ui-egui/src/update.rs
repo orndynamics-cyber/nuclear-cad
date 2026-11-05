@@ -1,70 +1,73 @@
-//! Update notifications (docs/book/src/guide/updates.md). At every start, and once a day after
-//! that while the app stays open, a background thread asks GitHub for the latest stable release (`releases/latest`; nightlies and
-//! release candidates are never "latest"). When it is newer than this build, an Update button
-//! appears in the application bar beside Report a bug; it opens a small window with the version,
-//! the release notes and Download, Skip this version and Remind me later.
+//! Updates (docs/nuclear/updates.md). The installed version and an update status sit in the
+//! top-right corner of the application bar: a checkmark when a check just confirmed this is the
+//! newest release, an amber alert when a newer one is available, a spinner while checking, and a
+//! neutral mark when updates couldn't be checked (offline, server down) or aren't set up in this
+//! build. Clicking it opens the update panel: versions, size, release notes, Check for Updates and
+//! one action, Update and Restart.
 //!
-//! A launcher (ArtCraft Launcher) can manage this copy: `SOLIDCRAFT_MANAGED_BY=<its name>`, or its
-//! `installed.json` records this installation. The checks run as before, but the window only says
-//! to update SolidCraft in that launcher: no Update now, no AppImage replacement, no Download.
+//! Checks run on a worker thread after start and then at the interval Preferences sets, backing
+//! off after failures; opening Nuclear never waits for the network. A check downloads the signed
+//! release manifest from the Nuclear update endpoint compiled into the build ([`manifest`]) and
+//! sends nothing about the user or their designs. Nothing is downloaded or installed until the
+//! user chooses Update and Restart. Then:
 //!
-//! The request is the only thing sent: no identifiers, no usage data. A short timeout keeps it
-//! from hanging, a failed check (offline, rate limited) stays silent and is retried later, and
-//! development builds never check. Turning off Preferences ▸ General ▸ Check for updates
-//! automatically stops the automatic checks; Check now still works.
-//!
-//! The host provides the HTTP client (`Services::http_get`), so this crate stays portable and
-//! the browser build never checks (it updates itself through its service worker).
+//! 1. the package is downloaded (an interrupted download continues later), checked against the
+//!    signed manifest's size and SHA-256, unpacked and staged beside the installation
+//!    ([`stage`]); the user keeps working and can cancel;
+//! 2. a running operation is waited for, an open feature dialog is cancelled, and every design
+//!    with unsaved changes gets a recovery checkpoint that is read back ([`session`]); no file is
+//!    saved and no version is made;
+//! 3. Nuclear closes and a copy of it, the helper ([`apply`]), swaps the staged files in, keeping
+//!    the previous ones until the new version reports a healthy start, and rolls everything (the
+//!    settings too) back if it doesn't;
+//! 4. the new version reopens the designs, unsaved changes included.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use egui::{FontId, RichText, text::LayoutJob};
+use egui::{Align2, FontId, Rect, Sense, Stroke, pos2, vec2};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::theme::Tokens;
 use crate::ui_kit;
 
-/// The repository releases come from.
-pub const REPO: &str = "orndynamics-cyber/nuclear-cad";
-/// The one request an update check makes.
-pub const LATEST_API: &str = "https://api.github.com/repos/orndynamics-cyber/nuclear-cad/releases/latest";
-/// Where Download goes when no package fits this installation.
-pub const RELEASES_PAGE: &str = "https://github.com/orndynamics-cyber/nuclear-cad/releases/latest";
-/// Release pages and assets must be on GitHub, under this repository. Nuclear updates only from its
-/// own releases, never from upstream SolidCraft's.
-const RELEASE_PREFIXES: [&str; 1] = ["https://github.com/orndynamics-cyber/nuclear-cad/releases/"];
+#[cfg(not(target_arch = "wasm32"))]
+pub mod apply;
+pub mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stage;
 
-/// A release page or asset URL: github.com, this owner, exactly `nuclear-cad`, then `/releases/`
-/// (the trailing slash rules out look-alike names such as `nuclear-cad-evil`).
-fn is_release_url(url: &str) -> bool {
-    RELEASE_PREFIXES.iter().any(|p| url.starts_with(p))
-}
+use manifest::{Endpoint, Manifest, Offer};
 
-/// While the app stays open, automatic checks run once a day (every start checks too).
-pub const CHECK_INTERVAL_S: f64 = 24.0 * 3600.0;
-/// Remind me later hides the button for three days.
-pub const REMIND_DELAY_S: f64 = 3.0 * 24.0 * 3600.0;
-/// Check now can't be pressed more often than this (GitHub allows 60 anonymous requests an hour).
-pub const MANUAL_COOLDOWN_S: f64 = 30.0;
-/// After a failed automatic check, the open app tries again after this long (an hour).
-pub const RETRY_AFTER_FAILURE_S: f64 = 3600.0;
-/// Caps on what a release response may hold (it comes from the network).
-const MAX_NOTES: usize = 64 * 1024;
-const MAX_ASSETS: usize = 400;
-/// The room the Update pill's long label leaves for the document tabs.
-const TAB_ROOM: f32 = 300.0;
+/// Where the version text starts in the status chip, and the room after it.
+pub const CHIP_TEXT_X: f32 = 30.0;
+pub const CHIP_RIGHT_PAD: f32 = 10.0;
+/// Check for Updates can't be pressed more often than this.
+const MANUAL_COOLDOWN_S: f64 = 5.0;
+/// The first automatic check waits this long after start, so it never competes with opening.
+const FIRST_CHECK_DELAY_S: f64 = 3.0;
+/// After failed checks, the next one waits 5 min, 15 min, 45 min, … up to this.
+const MAX_BACKOFF_S: f64 = 4.0 * 3600.0;
+/// A successful check older than this no longer shows "up to date".
+const FRESH_S: f64 = 8.0 * 24.0 * 3600.0;
+/// The intervals Preferences offers, in hours.
+pub const INTERVALS: [u32; 3] = [6, 24, 168];
+/// How long the new version has to start before the helper rolls back.
+#[cfg(not(target_arch = "wasm32"))]
+const HEALTH_TIMEOUT_S: u64 = 120;
+/// Settings files the helper keeps a copy of and restores on rollback.
+#[cfg(not(target_arch = "wasm32"))]
+const SETTINGS_FILES: [&str; 2] = ["app.ron", "graphics.json"];
 
-/// The Linux app ID (Flatpak, desktop files).
-pub const APP_ID: &str = "io.tangencylabs.solidcraft";
-
-/// Why a check failed. Automatic checks never show it; Check now does.
+/// Why a request failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FetchError {
-    /// GitHub answered 403/429 with a rate limit: don't ask again for this many seconds.
+    /// The server asked to wait this many seconds.
     RateLimited { retry_after_s: u64 },
     /// Offline, timed out, a bad answer, ...
     Failed(String),
@@ -73,9 +76,7 @@ pub enum FetchError {
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FetchError::RateLimited { retry_after_s } => {
-                write!(f, "GitHub's rate limit was reached; try again in {} min", retry_after_s.div_ceil(60))
-            }
+            FetchError::RateLimited { retry_after_s } => write!(f, "the update server asked to wait {} min", retry_after_s.div_ceil(60)),
             FetchError::Failed(e) => f.write_str(e),
         }
     }
@@ -84,529 +85,28 @@ impl std::fmt::Display for FetchError {
 /// The host's HTTP GET (HTTPS, short timeout): the body of a 200 answer, or why not.
 pub type HttpGet = Arc<dyn Fn(&str) -> Result<Vec<u8>, FetchError> + Send + Sync>;
 
+/// The host's download to a file ([`stage::HttpDownload`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub type HttpDownload = stage::HttpDownload;
+#[cfg(target_arch = "wasm32")]
+pub type HttpDownload = Arc<dyn Fn(&str, &Path, &dyn Fn(u64, Option<u64>) -> bool) -> Result<(), FetchError> + Send + Sync>;
+
 // ---- versions ---------------------------------------------------------------------------------
 
-/// A version as SolidCraft's tags and builds spell it: `0.10.0`, `v0.11.0-rc.1`,
-/// `0.9.0-nightly.20261014.36.1`.
-pub fn parse_version(v: &str) -> Option<semver::Version> {
-    let v = v.trim();
-    semver::Version::parse(v.strip_prefix('v').unwrap_or(v)).ok()
-}
-
-/// What a build is compared as. A nightly is built from `main` after the release it is
-/// numbered from (`0.9.0-nightly.…` contains everything in 0.9.0 and more), so it counts as that
-/// release, not as something before it: it is offered only a strictly newer stable release.
-pub fn comparable(v: &semver::Version) -> semver::Version {
-    let mut v = v.clone();
-    if v.pre.as_str().starts_with("nightly") {
-        v.pre = semver::Prerelease::EMPTY;
-    }
-    v.build = semver::BuildMetadata::EMPTY;
-    v
-}
-
-/// Where the release notes of `version` are: its own release page for a release build (stable,
-/// candidate and nightly releases are all tagged `v<version>`), else, for a development build or
-/// a string that is not a version, the release history.
-pub fn release_notes_url(version: &str, release_build: bool) -> String {
-    const HISTORY: &str = "https://github.com/orndynamics-cyber/nuclear-cad/releases";
-    if release_build && parse_version(version).is_some() && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')) {
-        format!("{HISTORY}/tag/v{version}")
-    } else {
-        HISTORY.to_string()
-    }
-}
-
-/// `latest` (a release tag) is a stable release newer than the `current` build.
-pub fn is_newer(latest: &str, current: &str) -> bool {
-    let (Some(latest), Some(current)) = (parse_version(latest), parse_version(current)) else { return false };
-    latest.pre.is_empty() && latest > comparable(&current)
-}
-
-/// This build's version: the release workflow's `SOLIDCRAFT_VERSION` (with any nightly suffix)
-/// when it built this binary, else the crate version.
+/// This build's version: the release workflow's `SOLIDCRAFT_VERSION` when it built this binary,
+/// else the crate version.
 pub fn current_version() -> &'static str {
     option_env!("SOLIDCRAFT_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
-/// The release workflow built this binary (`SOLIDCRAFT_VERSION` is set there). Anything else is a
-/// development build, which never checks for updates.
+/// The release workflow built this binary (`SOLIDCRAFT_VERSION` is set there, optimised).
 pub fn release_build() -> bool {
     option_env!("SOLIDCRAFT_VERSION").is_some_and(|v| !v.is_empty()) && !cfg!(debug_assertions)
 }
 
-// ---- installations ----------------------------------------------------------------------------
-
-/// How this copy of SolidCraft was installed: decides which file Download fetches and whether
-/// the system's package manager is the way to update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InstallKind {
-    /// Built from source (or by something other than the release workflow): never checks.
-    Dev,
-    /// The browser app (updates itself).
-    Web,
-    /// An AppImage, at this path.
-    AppImage(PathBuf),
-    /// A Flatpak, with this app ID. It has no network access and Flatpak updates it: never checks.
-    Flatpak(String),
-    /// A Snap: from the Snap Store (`store`), or a downloaded `.snap` installed with `--dangerous`.
-    Snap {
-        store: bool,
-    },
-    Deb,
-    Rpm,
-    /// The plain `.tar.gz`, unpacked somewhere.
-    LinuxTarball,
-    /// Installed by the `.msi` (under Program Files, or in the folder the installer recorded).
-    WindowsMsi,
-    /// The portable `.zip`, unpacked somewhere.
-    WindowsPortable,
-    /// The lone `SolidCraft-<version>-windows-x64.exe`.
-    WindowsExe,
-    /// `SolidCraft.app`, at this path (the bundle).
-    MacApp(PathBuf),
-    /// A release build in a place none of the above explains (FreeBSD, a copied binary).
-    Other,
-}
-
-/// What [`detect`] looks at, so tests can describe any machine.
-pub struct Probe<'a> {
-    /// `std::env::consts::OS`.
-    pub os: &'a str,
-    pub release_build: bool,
-    pub env: &'a dyn Fn(&str) -> Option<String>,
-    /// The running executable.
-    pub exe: Option<PathBuf>,
-    pub exists: &'a dyn Fn(&Path) -> bool,
-    /// Where the Windows installer put SolidCraft (`HKLM\Software\SolidCraft`, `InstallDir`): a
-    /// folder chosen in its wizard can be anywhere, not only under Program Files (#1870).
-    pub msi_dir: Option<PathBuf>,
-}
-
-pub fn detect(p: &Probe) -> InstallKind {
-    if p.os == "unknown" || cfg!(target_arch = "wasm32") {
-        return InstallKind::Web;
-    }
-    if !p.release_build {
-        return InstallKind::Dev;
-    }
-    let env = |k: &str| (p.env)(k).filter(|v| !v.trim().is_empty());
-    let Some(exe) = p.exe.clone() else { return InstallKind::Other };
-    match p.os {
-        "linux" => {
-            if let Some(id) = env("FLATPAK_ID") {
-                return InstallKind::Flatpak(id);
-            }
-            if env("SNAP").is_some() && env("SNAP_NAME").is_none_or(|n| n.starts_with("solidcraft")) {
-                // Locally installed (unasserted) snaps have revisions x1, x2, …
-                return InstallKind::Snap { store: !env("SNAP_REVISION").is_some_and(|r| r.starts_with('x')) };
-            }
-            if let Some(image) = env("APPIMAGE") {
-                return InstallKind::AppImage(PathBuf::from(image));
-            }
-            if exe.starts_with("/usr") {
-                // nfpm installs both packages under /usr; dpkg keeps a file list per package.
-                if (p.exists)(Path::new("/var/lib/dpkg/info/solidcraft.list")) {
-                    return InstallKind::Deb;
-                }
-                if (p.exists)(Path::new("/var/lib/rpm")) || (p.exists)(Path::new("/usr/lib/sysimage/rpm")) {
-                    return InstallKind::Rpm;
-                }
-                return InstallKind::Other;
-            }
-            InstallKind::LinuxTarball
-        }
-        "windows" => {
-            let under = |k: &str| env(k).is_some_and(|dir| starts_with_ci(&exe, Path::new(&dir)));
-            let installed = p.msi_dir.as_deref().is_some_and(|dir| starts_with_ci(&exe, dir));
-            if installed || under("ProgramFiles") || under("ProgramW6432") || under("ProgramFiles(x86)") {
-                return InstallKind::WindowsMsi;
-            }
-            if exe.parent().is_some_and(|d| (p.exists)(&d.join("solidcraft-cli.exe"))) {
-                return InstallKind::WindowsPortable;
-            }
-            InstallKind::WindowsExe
-        }
-        "macos" => app_bundle(&exe).map_or(InstallKind::Other, InstallKind::MacApp),
-        _ => InstallKind::Other,
-    }
-}
-
-/// `path` is inside `dir` (Windows paths: case-insensitive).
-fn starts_with_ci(path: &Path, dir: &Path) -> bool {
-    let (p, d) = (path.to_string_lossy().to_lowercase().replace('/', "\\"), dir.to_string_lossy().to_lowercase().replace('/', "\\"));
-    let d = d.trim_end_matches('\\');
-    !d.is_empty() && p.strip_prefix(d).is_some_and(|rest| rest.starts_with('\\'))
-}
-
-/// The `.app` bundle an executable at `…/X.app/Contents/MacOS/x` belongs to.
-fn app_bundle(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    let contents = macos.parent()?;
-    let bundle = contents.parent()?;
-    (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && bundle.extension()? == "app").then(|| bundle.to_path_buf())
-}
-
-/// This machine's installation, looked up once.
-pub fn this_install() -> InstallKind {
-    #[cfg(target_arch = "wasm32")]
-    {
-        InstallKind::Web
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let env = |k: &str| std::env::var(k).ok();
-        let exists = |p: &Path| p.exists();
-        let msi_dir = msi_install_dir();
-        detect(&Probe {
-            os: std::env::consts::OS,
-            release_build: release_build(),
-            env: &env,
-            exe: std::env::current_exe().ok(),
-            exists: &exists,
-            msi_dir,
-        })
-    }
-}
-
-/// The folder the Windows installer recorded (solidcraft.wxs writes it for upgrades), if any.
-#[cfg(windows)]
-fn msi_install_dir() -> Option<PathBuf> {
-    let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(r"Software\SolidCraft").ok()?;
-    key.get_value::<String, _>("InstallDir").ok().map(PathBuf::from)
-}
-
-#[cfg(all(not(windows), not(target_arch = "wasm32")))]
-fn msi_install_dir() -> Option<PathBuf> {
-    None
-}
-
-// ---- managed by a launcher --------------------------------------------------------------------
-
-/// Set by a launcher that installed and updates this copy; the value is its display name
-/// ("ArtCraft Launcher"). The window then points to it instead of replacing files itself.
-pub const MANAGED_ENV: &str = "SOLIDCRAFT_MANAGED_BY";
-
-/// The ArtCraft Launcher's name, shown when its install record (not the variable) says it manages this copy.
-const LAUNCHER_NAME: &str = "ArtCraft Launcher";
-
-/// The key the launcher files SolidCraft under in its `installed.json`.
-const LAUNCHER_APP_ID: &str = "solidcraft";
-
-/// The longest manager name shown (the variable is untrusted text).
-const MAX_MANAGER_NAME: usize = 64;
-
-/// A launcher's record file is a few KB; this is room for a hundred apps.
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_RECORD_FILE: u64 = 1 << 20;
-
-/// `a` is `b` or inside it. Slashes, a trailing separator and Windows' `\\?\` prefix don't count;
-/// case counts only where the file system ignores it.
-fn same_or_inside(a: &Path, b: &Path, ignore_case: bool) -> bool {
-    let norm = |p: &Path| {
-        let mut t = p.to_string_lossy().replace('\\', "/");
-        if ignore_case {
-            t = t.to_lowercase();
-        }
-        t.strip_prefix("//?/").map_or(t.clone(), str::to_string).trim_end_matches('/').to_string()
-    };
-    let (a, b) = (norm(a), norm(b));
-    // The bare root (`/`, `C:\`) would hold every install.
-    !b.is_empty() && !b.ends_with(':') && (a == b || a.strip_prefix(&b).is_some_and(|rest| rest.starts_with('/')))
-}
-
-/// Whether the launcher's `installed.json` (`bytes`) records this installation: its `solidcraft`
-/// entry's `path` (the exe, the AppImage, the `.app`, or the folder of an unpacked tarball) is one
-/// of `places` or contains one.
-pub fn record_matches(bytes: &[u8], places: &[PathBuf], ignore_case: bool) -> bool {
-    let Ok(json) = serde_json::from_slice::<Value>(bytes) else { return false };
-    let Some(path) = json.get("apps").and_then(|a| a.get(LAUNCHER_APP_ID)).and_then(|r| r.get("path")).and_then(Value::as_str) else {
-        return false;
-    };
-    // A relative path would claim whatever it is read against. (Not `Path::is_absolute`: a record
-    // written on Windows has to read as absolute everywhere the tests run.)
-    let absolute = path.starts_with(['/', '\\'])
-        || path.as_bytes().get(1..3).is_some_and(|d| d.first() == Some(&b':') && d.get(1).is_some_and(|c| matches!(c, b'/' | b'\\')));
-    absolute && places.iter().any(|p| same_or_inside(p, Path::new(path), ignore_case))
-}
-
-/// Where the launcher keeps `installed.json` for this user, as the launcher itself works it out
-/// (`<local data>/artcraft-launcher`, or `ArtCraft Launcher` on Windows and macOS).
-fn launcher_record_path(os: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let var = |k: &str| env(k).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
-    let (base, dir) = match os {
-        "windows" => (var("LOCALAPPDATA")?, "ArtCraft Launcher"),
-        "macos" => (var("HOME")?.join("Library/Application Support"), "ArtCraft Launcher"),
-        _ => (var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))?, "artcraft-launcher"),
-    };
-    Some(base.join(dir).join("installed.json"))
-}
-
-/// What manages this copy, if anything: the variable's value, else "ArtCraft Launcher" when its
-/// install record names this installation. Read-only: nothing is written or created.
-/// `read` returns a file's bytes.
-pub fn managed_by(
-    os: &str,
-    env: &dyn Fn(&str) -> Option<String>,
-    exe: Option<&Path>,
-    kind: &InstallKind,
-    read: &dyn Fn(&Path) -> Option<Vec<u8>>,
-) -> Option<String> {
-    if let Some(name) = env(MANAGED_ENV) {
-        let name: String = name.chars().filter(|c| !c.is_control()).take(MAX_MANAGER_NAME).collect();
-        if !name.trim().is_empty() {
-            return Some(name.trim().to_string());
-        }
-    }
-    let mut places: Vec<PathBuf> = exe.map(Path::to_path_buf).into_iter().collect();
-    if let InstallKind::AppImage(p) | InstallKind::MacApp(p) = kind {
-        places.push(p.clone());
-    }
-    // The launcher runs an unpacked tarball with its own HOME, so the usual place is out of reach:
-    // `<launcher data>/apps/solidcraft/…` has the record two levels up.
-    let beside_apps = exe.into_iter().flat_map(Path::ancestors).find(|a| a.file_name().is_some_and(|n| n == "apps")).and_then(Path::parent);
-    let records = beside_apps.map(|d| d.join("installed.json")).into_iter().chain(launcher_record_path(os, env));
-    let ignore_case = matches!(os, "windows" | "macos");
-    records.filter_map(|path| read(&path)).any(|bytes| record_matches(&bytes, &places, ignore_case)).then(|| LAUNCHER_NAME.to_string())
-}
-
-/// This machine's manager, looked up once.
-#[cfg(not(target_arch = "wasm32"))]
-fn this_managed_by(kind: &InstallKind) -> Option<String> {
-    use std::io::Read;
-    let env = |k: &str| std::env::var(k).ok();
-    let read = |p: &Path| {
-        let mut bytes = Vec::new();
-        std::fs::File::open(p).ok()?.take(MAX_RECORD_FILE).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
-    };
-    managed_by(std::env::consts::OS, &env, std::env::current_exe().ok().as_deref(), kind, &read)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn this_managed_by(_kind: &InstallKind) -> Option<String> {
-    None
-}
-
-impl InstallKind {
-    /// The package manager updates it: Download isn't the way (the window shows the command).
-    pub fn system_managed(&self) -> bool {
-        matches!(self, InstallKind::Flatpak(_) | InstallKind::Snap { store: true })
-    }
-
-    /// A short name for Preferences and docs.
-    pub fn label(&self) -> &'static str {
-        match self {
-            InstallKind::Dev => "development build",
-            InstallKind::Web => "browser app",
-            InstallKind::AppImage(_) => "AppImage",
-            InstallKind::Flatpak(_) => "Flatpak",
-            InstallKind::Snap { store: true } => "Snap",
-            InstallKind::Snap { store: false } => "Snap (installed from a file)",
-            InstallKind::Deb => ".deb package",
-            InstallKind::Rpm => ".rpm package",
-            InstallKind::LinuxTarball => ".tar.gz",
-            InstallKind::WindowsMsi => "Windows installer (.msi)",
-            InstallKind::WindowsPortable => "portable .zip",
-            InstallKind::WindowsExe => "standalone .exe",
-            InstallKind::MacApp(_) => "macOS app",
-            InstallKind::Other => "other",
-        }
-    }
-
-    /// Release builds check; development builds, the browser app and the Flatpak (no network
-    /// permission; Flatpak updates it) don't.
-    pub fn checks(&self) -> bool {
-        !matches!(self, InstallKind::Dev | InstallKind::Web | InstallKind::Flatpak(_))
-    }
-
-    /// The command that updates a package-managed installation, if there is one.
-    pub fn update_command(&self, asset: Option<&str>) -> Option<String> {
-        match self {
-            InstallKind::Flatpak(id) => Some(format!("flatpak update {id}")),
-            InstallKind::Snap { store: true } => Some("sudo snap refresh solidcraft".into()),
-            InstallKind::Snap { store: false } => {
-                Some(format!("sudo snap install --dangerous ./{}", asset.unwrap_or("solidcraft-linux-x86_64.snap")))
-            }
-            InstallKind::Deb => Some(format!("sudo apt install ./{}", asset.unwrap_or("solidcraft-linux-x86_64.deb"))),
-            InstallKind::Rpm => Some(format!("sudo dnf install ./{}", asset.unwrap_or("solidcraft-linux-x86_64.rpm"))),
-            _ => None,
-        }
-    }
-}
-
-/// The release asset that installs or replaces this installation, by its fixed name
-/// (docs/releasing.md: `solidcraft-windows-x64.msi`, `solidcraft-linux-x86_64.AppImage`, …), or
-/// the versioned name for the packages without one. `arch` is `std::env::consts::ARCH`.
-pub fn asset_name(kind: &InstallKind, arch: &str, version: &str) -> Option<String> {
-    let linux = match arch {
-        "x86_64" | "aarch64" => Some(arch),
-        _ => None,
-    };
-    let windows = match arch {
-        "x86_64" => Some("x64"),
-        "aarch64" => Some("arm64"),
-        "x86" => Some("x86"),
-        _ => None,
-    };
-    let version = version.trim_start_matches('v');
-    Some(match kind {
-        InstallKind::AppImage(_) => format!("solidcraft-linux-{}.AppImage", linux?),
-        InstallKind::Flatpak(_) => format!("solidcraft-linux-{}.flatpak", linux?),
-        InstallKind::Snap { .. } => format!("solidcraft-linux-{}.snap", linux?),
-        InstallKind::Deb => format!("solidcraft-linux-{}.deb", linux?),
-        InstallKind::Rpm => format!("solidcraft-linux-{}.rpm", linux?),
-        InstallKind::LinuxTarball => format!("solidcraft-{version}-linux-{}.tar.gz", linux?),
-        InstallKind::WindowsMsi => format!("solidcraft-windows-{}.msi", windows?),
-        InstallKind::WindowsPortable => format!("solidcraft-windows-{}-portable.zip", windows?),
-        // Only x64 has the lone .exe; elsewhere the portable zip is the same thing.
-        InstallKind::WindowsExe if windows == Some("x64") => format!("SolidCraft-{version}-windows-x64.exe"),
-        InstallKind::WindowsExe => format!("solidcraft-windows-{}-portable.zip", windows?),
-        InstallKind::MacApp(_) => "solidcraft-macos-universal.dmg".into(),
-        InstallKind::Dev | InstallKind::Web | InstallKind::Other => return None,
-    })
-}
-
-// ---- releases ---------------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Asset {
-    pub name: String,
-    pub url: String,
-    pub size: u64,
-}
-
-/// The parts of a GitHub release an update needs.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Release {
-    pub tag: String,
-    pub name: String,
-    /// Release notes (Markdown).
-    pub notes: String,
-    /// The release's page.
-    pub page: String,
-    pub assets: Vec<Asset>,
-}
-
-impl Release {
-    /// A `releases/latest` answer. Drafts and prereleases are refused (GitHub never returns them
-    /// there, but the answer comes from the network).
-    pub fn parse(json: &[u8]) -> Result<Release, FetchError> {
-        let v: Value = serde_json::from_slice(json).map_err(|e| FetchError::Failed(format!("unexpected answer from GitHub: {e}")))?;
-        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        if v.get("draft").and_then(Value::as_bool).unwrap_or(false) || v.get("prerelease").and_then(Value::as_bool).unwrap_or(false) {
-            return Err(FetchError::Failed("the latest release is a prerelease".into()));
-        }
-        let tag = s("tag_name");
-        if parse_version(&tag).is_none() {
-            return Err(FetchError::Failed(format!("the latest release's tag `{}` isn't a version", tag.chars().take(40).collect::<String>())));
-        }
-        let mut notes = s("body");
-        if notes.len() > MAX_NOTES {
-            let mut cut = MAX_NOTES;
-            while !notes.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            notes.truncate(cut);
-            notes.push_str("\n\n…");
-        }
-        let page = Some(s("html_url")).filter(|u| is_release_url(u)).unwrap_or_else(|| RELEASES_PAGE.to_string());
-        let assets = v
-            .get("assets")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .take(MAX_ASSETS)
-            .filter_map(|a| {
-                let name = a.get("name")?.as_str()?.to_string();
-                let url = a.get("browser_download_url")?.as_str()?.to_string();
-                is_release_url(&url).then(|| Asset { name, url, size: a.get("size").and_then(Value::as_u64).unwrap_or(0) })
-            })
-            .collect();
-        Ok(Release { name: Some(s("name")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Nuclear {tag}")), tag, notes, page, assets })
-    }
-
-    /// The version without the `v`.
-    pub fn version(&self) -> &str {
-        self.tag.trim_start_matches('v')
-    }
-
-    /// The asset that fits `kind` on `arch`, if this release has it.
-    pub fn asset_for(&self, kind: &InstallKind, arch: &str) -> Option<&Asset> {
-        let name = asset_name(kind, arch, self.version())?;
-        self.assets.iter().find(|a| a.name == name)
-    }
-
-    /// What Download opens: the fitting file, else the release page. Package-managed
-    /// installations get the page (their package manager does the update).
-    pub fn download_url(&self, kind: &InstallKind, arch: &str) -> &str {
-        if kind.system_managed() {
-            return &self.page;
-        }
-        self.asset_for(kind, arch).map_or(self.page.as_str(), |a| a.url.as_str())
-    }
-}
-
-// ---- what is remembered -----------------------------------------------------------------------
-
-/// Update bookkeeping, kept with the preferences (not design data). Times are Unix seconds.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Memo {
-    /// When the last check finished (successfully or not).
-    pub last_check: f64,
-    /// The next automatic check while the app stays open: a day after a successful one, an hour
-    /// after a failed one. A new start doesn't wait for it.
-    pub next_check: f64,
-    /// GitHub's rate limit was reached: no request at all before this, not even Check now.
-    pub rate_limited_until: f64,
-    /// Skip this version: its button never shows (a later version's does).
-    pub skipped: String,
-    /// Remind me later: no button before this time.
-    pub remind_after: f64,
-}
-
-impl Memo {
-    /// An automatic check is due. `launch`: no automatic check has run since SolidCraft started,
-    /// so one is due whatever the daily schedule says (someone who started yesterday's version
-    /// this morning hears about today's release at the next start). GitHub's rate limit always
-    /// holds. A clock set back by more than a day counts as due.
-    pub fn due(&self, now: f64, launch: bool) -> bool {
-        let limited = now < self.rate_limited_until && self.rate_limited_until - now <= CHECK_INTERVAL_S;
-        !limited && (launch || now >= self.next_check || self.next_check - now > CHECK_INTERVAL_S)
-    }
-
-    /// The Update button shows for `release`.
-    pub fn offers(&self, release: &Release, current: &str, now: f64) -> bool {
-        is_newer(&release.tag, current) && !same_version(&self.skipped, &release.tag) && now >= self.remind_after
-    }
-
-    pub fn skip(&mut self, release: &Release) {
-        self.skipped = release.version().to_string();
-    }
-
-    pub fn remind_later(&mut self, now: f64) {
-        self.remind_after = now + REMIND_DELAY_S;
-    }
-
-    /// A check finished: the next one is a day later after a success, an hour after a failure,
-    /// and after a rate limit as long as GitHub said (at least a minute, at most a day).
-    pub fn checked(&mut self, now: f64, result: &Result<Release, FetchError>) {
-        self.last_check = now;
-        self.next_check = now
-            + match result {
-                Ok(_) => CHECK_INTERVAL_S,
-                Err(FetchError::Failed(_)) => RETRY_AFTER_FAILURE_S,
-                Err(FetchError::RateLimited { retry_after_s }) => (*retry_after_s as f64).clamp(60.0, CHECK_INTERVAL_S),
-            };
-        if let Err(FetchError::RateLimited { .. }) = result {
-            self.rate_limited_until = self.next_check;
-        }
-    }
-}
-
-fn same_version(a: &str, b: &str) -> bool {
-    !a.is_empty() && a.trim_start_matches('v') == b.trim_start_matches('v')
+/// The version as the top-right corner shows it.
+pub fn version_label() -> String {
+    format!("v{}", current_version())
 }
 
 /// Now, in Unix seconds (works in the browser too).
@@ -614,132 +114,252 @@ pub fn unix_now() -> f64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-// ---- the running state ------------------------------------------------------------------------
+// ---- what is remembered -----------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Update bookkeeping, kept with the preferences (not a setting). Times are Unix seconds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memo {
+    /// The last check that got a verified answer.
+    pub last_success: f64,
+    /// The last check, successful or not.
+    pub last_attempt: f64,
+    /// Failed checks in a row (the back-off).
+    pub failures: u32,
+    /// The last verified manifest and its signature, verified again at start: an update found
+    /// earlier is still known offline.
+    pub manifest: String,
+    pub signature: String,
+    pub channel: String,
+    /// The newest `published` time seen on the channel: an older manifest (a replayed one) is
+    /// refused.
+    pub published_seen: u64,
+    /// The version the status line last announced (once per release).
+    pub notified: String,
+}
+
+impl Memo {
+    /// When the next automatic check is due after the last one.
+    pub fn next_check(&self, interval_s: f64) -> f64 {
+        if self.failures == 0 {
+            return self.last_attempt + interval_s;
+        }
+        let backoff = 300.0 * 3f64.powi(self.failures.saturating_sub(1).min(8) as i32);
+        self.last_attempt + backoff.min(MAX_BACKOFF_S).min(interval_s)
+    }
+}
+
+// ---- state ------------------------------------------------------------------------------------
+
+/// What the top-right status shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
+    /// This build has no update endpoint.
+    NotConfigured,
+    /// No recent successful check, and none running.
+    Unknown,
+    Checking,
+    /// The last check succeeded and found nothing newer.
+    UpToDate,
+    /// A newer release is known (perhaps from an earlier check, while offline now).
+    Available,
+    /// The last check failed: offline, the server didn't answer, or its answer didn't verify.
+    Offline,
+    /// An update is being prepared or applied.
+    Updating,
+}
+
+/// The one-click update, step by step.
+#[derive(Default)]
+pub enum Flow {
     #[default]
     Idle,
-    Checking,
-    UpToDate,
-    Failed(String),
+    /// Downloading, verifying, unpacking, staging (cancellable).
+    #[cfg(not(target_arch = "wasm32"))]
+    Preparing(Receiver<Result<stage::Staged, stage::Fail>>, Arc<stage::Progress>),
+    /// Staged: waiting for a running operation to finish before protecting the designs.
+    #[cfg(not(target_arch = "wasm32"))]
+    Waiting(stage::Staged, f64),
+    /// Nuclear is closing; the helper takes over.
+    Restarting,
+    /// The last attempt stopped; nothing was changed.
+    Failed { key: &'static str, detail: String },
 }
 
 #[derive(Default)]
 pub struct Updater {
-    /// The installation, looked up at the first frame.
-    pub kind: Option<InstallKind>,
-    /// What manages this copy (`SOLIDCRAFT_MANAGED_BY`, or a launcher's record), looked up with
-    /// the installation: Some(None) is "nothing does".
-    pub managed: Option<Option<String>>,
-    pub status: Status,
-    /// The newest release found (whether or not it is offered).
-    pub release: Option<Release>,
-    /// The Update window is open.
+    /// The endpoint compiled into this build (looked up once; tests set it).
+    pub endpoint: Option<Option<Endpoint>>,
+    /// The verified manifest of the newest release seen on the channel.
+    pub manifest: Option<Manifest>,
+    /// Why the last check failed, if it did.
+    pub last_error: Option<String>,
+    /// The update panel is open.
     pub open: bool,
-    /// The check in flight, and whether Check now started it.
-    rx: Option<(Receiver<Result<Release, FetchError>>, bool)>,
+    pub flow: Flow,
+    /// The host's settings folder (the helper keeps a copy of its files for a rollback).
+    pub settings_dir: Option<PathBuf>,
+    /// The updates folder (default: in the per-user data folder; tests set it).
+    pub updates_dir: Option<PathBuf>,
+    /// The program's arguments a restart passes on (a control port).
+    pub restart_args: Vec<String>,
+    /// What the last update did, to say once (from the helper's `state.json`).
+    pub notice: Option<(bool, String)>,
+    /// The check in flight, and whether Check for Updates started it.
+    checking: Option<(Receiver<Result<(Manifest, String, String), String>>, bool)>,
     started: bool,
-    /// An automatic check has started since launch (until then one is due at once).
-    launch_checked: bool,
-    /// `SOLIDCRAFT_UPDATE_CHECK=0`: no checks at all.
-    off: bool,
-    /// When Check now was last pressed (Unix seconds).
+    /// Unix seconds this run started (the first check waits a moment).
+    started_at: f64,
     last_manual: f64,
-    /// A release given by `SOLIDCRAFT_UPDATE_FEED` (a file), for tests and screenshots.
-    feed: Option<PathBuf>,
-    /// The one-click update in progress (`install`).
-    job: Option<(Receiver<Result<install::Outcome, String>>, Arc<install::Progress>)>,
-    /// The last one-click update's result.
-    pub installed: Option<Result<install::Outcome, String>>,
-    /// A program for the host to start as SolidCraft exits (restart, installer).
+    /// The program for the host to start as Nuclear exits (the helper).
     launch: Option<(PathBuf, Vec<String>)>,
+    /// `NUCLEAR_UPDATE_CHECK=0`: no checks at all (automation).
+    off: bool,
+    /// When the helper's outcome was last looked for: it writes it only after this (new) version
+    /// reported a healthy start, so the first minutes after a start keep looking.
+    outcome_polled: f64,
 }
 
-impl Updater {
-    /// The installation (looked up on first use).
-    pub fn kind(&mut self) -> &InstallKind {
-        self.kind.get_or_insert_with(this_install)
+/// The endpoint this build updates from (None: updates aren't set up).
+pub fn endpoint(app: &mut SolveApp) -> Option<Endpoint> {
+    app.updater.endpoint.get_or_insert_with(|| if cfg!(target_arch = "wasm32") { None } else { Endpoint::built_in() }).clone()
+}
+
+/// The updates folder: `NUCLEAR_UPDATE_DIR`, else `updates` in the per-user data folder.
+pub fn updates_dir(app: &SolveApp) -> Option<PathBuf> {
+    app.updater.updates_dir.clone().or_else(default_updates_dir)
+}
+
+pub fn default_updates_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("NUCLEAR_UPDATE_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
     }
+    solidcraft_engine::recovery::data_dir().map(|d| d.join("updates"))
+}
 
-    /// The launcher that updates this copy, if one does (looked up on first use).
-    pub fn managed_by(&mut self) -> Option<&str> {
-        if self.managed.is_none() {
-            let kind = self.kind().clone();
-            self.managed = Some(this_managed_by(&kind));
-        }
-        self.managed.as_ref()?.as_deref()
+fn channel(app: &SolveApp) -> String {
+    let c = app.preferences.update_channel.as_str();
+    if manifest::CHANNELS.contains(&c) { c.to_string() } else { manifest::DEFAULT_CHANNEL.to_string() }
+}
+
+/// What the newest known release means here.
+pub fn offer(app: &SolveApp) -> Option<Offer> {
+    let m = app.updater.manifest.as_ref()?;
+    let (os, arch) = manifest::platform();
+    Some(manifest::offer(m, current_version(), os, arch))
+}
+
+/// The newer release this computer can install, if one is known.
+pub fn available(app: &SolveApp) -> Option<&Manifest> {
+    matches!(offer(app), Some(Offer::Newer)).then_some(app.updater.manifest.as_ref()).flatten()
+}
+
+fn busy_flow(app: &SolveApp) -> bool {
+    !matches!(app.updater.flow, Flow::Idle | Flow::Failed { .. })
+}
+
+/// The status the top-right corner shows.
+pub fn status(app: &mut SolveApp) -> Status {
+    if endpoint(app).is_none() {
+        return Status::NotConfigured;
     }
+    if busy_flow(app) {
+        return Status::Updating;
+    }
+    if app.updater.checking.is_some() {
+        return Status::Checking;
+    }
+    if matches!(offer(app), Some(Offer::Newer | Offer::Incompatible(_))) {
+        return Status::Available;
+    }
+    let memo = &app.preferences.update;
+    if memo.last_attempt > 0.0 && memo.last_attempt > memo.last_success {
+        return Status::Offline;
+    }
+    if memo.last_success > 0.0 && unix_now() - memo.last_success < FRESH_S && memo.channel == channel(app) {
+        return Status::UpToDate;
+    }
+    Status::Unknown
 }
 
-/// The Update button shows.
-pub fn offered(app: &SolveApp) -> Option<&Release> {
-    let r = app.updater.release.as_ref()?;
-    app.preferences.update.offers(r, current_version(), unix_now()).then_some(r)
-}
+// ---- checking ---------------------------------------------------------------------------------
 
-/// Checks may run here: a release build with the host's HTTP client, or a test feed.
-pub fn available(app: &mut SolveApp) -> bool {
-    !app.updater.off && (app.updater.feed.is_some() || (app.services.http_get.is_some() && app.updater.kind().checks()))
-}
-
-/// Per frame: the first frame of each launch starts an automatic check, the open app checks
-/// again once a day (an hour after a failure), and a finished check is collected.
+/// Per frame: start the automatic checks, collect a finished check, drive the update.
 pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
-    poll_install(app);
-    // Quitting to restart or install was cancelled (a "save changes?" answered Cancel).
-    if app.updater.launch.is_some() && app.docs.quitting.is_none() && !app.quit_requested {
-        app.updater.launch = None;
-    }
     if !app.updater.started {
         app.updater.started = true;
+        app.updater.started_at = unix_now();
+        app.updater.off = std::env::var("NUCLEAR_UPDATE_CHECK").is_ok_and(|v| v == "0");
+        load_cached(app);
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            install::clean_up_after_update(std::env::current_exe().ok().as_deref());
-            if std::env::var("SOLIDCRAFT_UPDATE_CHECK").is_ok_and(|v| v == "0") {
-                app.updater.off = true;
-                return;
-            }
-            app.updater.feed = std::env::var_os("SOLIDCRAFT_UPDATE_FEED").map(PathBuf::from);
-        }
+        read_outcome(app);
     }
-    poll(app);
+    poll_check(app);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let now = unix_now();
+        if app.updater.notice.is_none() && now - app.updater.started_at < 300.0 && now - app.updater.outcome_polled >= 1.0 {
+            app.updater.outcome_polled = now;
+            read_outcome(app);
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        drive(app, ctx);
+    }
+    if app.updater.launch.is_some() && !app.quit_requested && !matches!(app.updater.flow, Flow::Restarting) {
+        app.updater.launch = None;
+    }
+    if app.updater.off || app.updater.checking.is_some() || !app.preferences.check_updates || busy_flow(app) {
+        return;
+    }
     let now = unix_now();
-    let launch = !app.updater.launch_checked;
-    if app.updater.rx.is_none() && app.preferences.check_updates && app.preferences.update.due(now, launch) && available(app) {
-        app.updater.launch_checked = true;
-        start(app, ctx, false);
+    let interval = f64::from(app.preferences.update_interval_hours.clamp(1, 24 * 30)) * 3600.0;
+    let first = now - app.updater.started_at >= FIRST_CHECK_DELAY_S && app.preferences.update.last_attempt < app.updater.started_at;
+    // A clock set back: due now.
+    let due = first || now >= app.preferences.update.next_check(interval) || app.preferences.update.last_attempt > now + 60.0;
+    if due && endpoint(app).is_some() && app.services.http_get.is_some() {
+        start_check(app, ctx, false);
+    } else if now - app.updater.started_at < FIRST_CHECK_DELAY_S + 1.0 {
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
     }
 }
 
-/// Check now (Preferences): ignores the daily interval, not GitHub's rate limit.
-pub fn check_now(app: &mut SolveApp, ctx: &egui::Context) {
-    let now = unix_now();
-    if app.updater.rx.is_some() || now - app.updater.last_manual < MANUAL_COOLDOWN_S || !available(app) {
+/// The manifest remembered from an earlier check, verified again with this build's key.
+fn load_cached(app: &mut SolveApp) {
+    let Some(endpoint) = endpoint(app) else { return };
+    let memo = &app.preferences.update;
+    if memo.manifest.is_empty() || memo.channel != channel(app) {
         return;
     }
-    if now < app.preferences.update.rate_limited_until {
-        let wait = (app.preferences.update.rate_limited_until - now).max(0.0) as u64;
-        app.updater.status = Status::Failed(FetchError::RateLimited { retry_after_s: wait }.to_string());
+    if let Ok(m) = manifest::verify(memo.manifest.as_bytes(), &memo.signature, &endpoint.key, &memo.channel) {
+        app.updater.manifest = Some(m);
+    }
+}
+
+/// Check for Updates: now, whatever the schedule (not more often than every few seconds).
+pub fn check_now(app: &mut SolveApp, ctx: &egui::Context) {
+    let now = unix_now();
+    if app.updater.checking.is_some()
+        || now - app.updater.last_manual < MANUAL_COOLDOWN_S
+        || endpoint(app).is_none()
+        || app.services.http_get.is_none()
+    {
         return;
     }
     app.updater.last_manual = now;
-    start(app, ctx, true);
+    start_check(app, ctx, true);
 }
 
-fn start(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
+fn start_check(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
+    let (Some(endpoint), Some(get)) = (endpoint(app), app.services.http_get.clone()) else { return };
+    let channel = channel(app);
     let (tx, rx) = std::sync::mpsc::channel();
-    app.updater.status = Status::Checking;
-    app.updater.rx = Some((rx, manual));
-    let feed = app.updater.feed.clone();
-    let http = app.services.http_get.clone();
-    let fetch = move || -> Result<Release, FetchError> {
-        let body = match (&feed, &http) {
-            (Some(path), _) => std::fs::read(path).map_err(|e| FetchError::Failed(format!("{}: {e}", path.display())))?,
-            (None, Some(get)) => get(LATEST_API)?,
-            (None, None) => return Err(FetchError::Failed("no network client".into())),
-        };
-        Release::parse(&body)
+    app.updater.checking = Some((rx, manual));
+    let fetch = move || -> Result<(Manifest, String, String), String> {
+        let body = get(&endpoint.manifest_url(&channel)).map_err(|e| e.to_string())?;
+        let sig = get(&endpoint.signature_url(&channel)).map_err(|e| e.to_string())?;
+        let sig = String::from_utf8(sig).map_err(|_| "the release signature isn't text".to_string())?;
+        let m = manifest::verify(&body, &sig, &endpoint.key, &channel)?;
+        Ok((m, String::from_utf8_lossy(&body).into_owned(), sig))
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -749,381 +369,706 @@ fn start(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
             ctx.request_repaint();
         });
         if spawned.is_err() {
-            app.updater.rx = None;
-            app.updater.status = Status::Idle;
+            app.updater.checking = None;
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (ctx, tx, fetch);
-        app.updater.rx = None;
-        app.updater.status = Status::Idle;
+        app.updater.checking = None;
     }
 }
 
-fn poll(app: &mut SolveApp) {
-    let Some((rx, manual)) = &app.updater.rx else { return };
+fn poll_check(app: &mut SolveApp) {
+    let Some((rx, manual)) = &app.updater.checking else { return };
     let manual = *manual;
     let result = match rx.try_recv() {
         Ok(r) => r,
         Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => Err(FetchError::Failed("the check stopped".into())),
+        Err(TryRecvError::Disconnected) => Err("the check stopped".into()),
     };
-    app.updater.rx = None;
-    app.preferences.update.checked(unix_now(), &result);
+    app.updater.checking = None;
+    let now = unix_now();
+    let channel = channel(app);
+    let memo = &mut app.preferences.update;
+    memo.last_attempt = now;
     match result {
-        Ok(release) => {
-            let newer = is_newer(&release.tag, current_version());
-            app.updater.status = if newer { Status::Idle } else { Status::UpToDate };
+        // A release older than one already seen on this channel is a replayed answer: refused.
+        Ok((m, _, _)) if memo.channel == channel && m.published < memo.published_seen => {
+            memo.failures += 1;
+            app.updater.last_error = Some("the update server sent older release information than before".into());
+        }
+        Ok((m, text, sig)) => {
+            memo.last_success = now;
+            memo.failures = 0;
+            memo.published_seen = m.published;
+            memo.manifest = text;
+            memo.signature = sig;
+            memo.channel = channel;
+            app.updater.last_error = None;
+            let (os, arch) = manifest::platform();
+            let newer = manifest::offer(&m, current_version(), os, arch) == Offer::Newer;
+            if newer && memo.notified != m.version {
+                memo.notified = m.version.clone();
+                let text = crate::i18n::format("updater.notify", &[("version", &m.version)]);
+                app.updater.manifest = Some(m);
+                app.set_status(text, false);
+            } else {
+                app.updater.manifest = Some(m);
+            }
             if newer && manual {
-                // Asked for: show it even if it was skipped or put off.
-                app.preferences.update.skipped.clear();
-                app.preferences.update.remind_after = 0.0;
                 app.updater.open = true;
             }
-            app.updater.release = Some(release);
         }
         Err(e) => {
             log::info!("update check: {e}");
-            app.updater.status = if manual { Status::Failed(e.to_string()) } else { Status::Idle };
+            memo.failures += 1;
+            app.updater.last_error = Some(e);
         }
     }
 }
 
-// ---- one-click updates ------------------------------------------------------------------------
+// ---- the one-click update ---------------------------------------------------------------------
 
-/// How this installation updates in place, when the host can download (None: Download only).
-pub fn install_method(app: &mut SolveApp) -> Option<install::Method> {
-    // A launcher updates its copies itself: no Update now, no replacing the AppImage under it.
-    if app.updater.managed_by().is_some() {
-        return None;
+/// Read what the last update did (the helper's `state.json`) and say it once; settle an update
+/// journal an interrupted helper left.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_outcome(app: &mut SolveApp) {
+    let Some(updates) = updates_dir(app) else { return };
+    let mut state = apply::State::load(&updates);
+    let Some(last) = state.last.as_mut().filter(|l| !l.reported) else { return };
+    last.reported = true;
+    let text = match last.result.as_str() {
+        "installed" => crate::i18n::format("updater.result.installed", &[("version", &last.to)]),
+        "rolled_back" => {
+            crate::i18n::format("updater.result.rolled_back", &[("version", &last.to), ("previous", &last.from), ("reason", &last.reason)])
+        }
+        _ => crate::i18n::format("updater.result.failed", &[("version", &last.to), ("reason", &last.reason)]),
+    };
+    let ok = last.result == "installed";
+    state.save(&updates);
+    app.updater.notice = Some((ok, text.clone()));
+    app.set_status(text, !ok);
+}
+
+/// The host's start-up for updates (desktop): note the settings folder and the arguments a restart
+/// passes on, register this instance, settle an interrupted update, and return the instance lock
+/// to keep for the life of the process.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn host_start(app: &mut SolveApp, settings: Option<PathBuf>, args: &[String]) -> Option<std::fs::File> {
+    app.updater.settings_dir = settings;
+    app.updater.restart_args = restart_args(args);
+    let updates = updates_dir(app)?;
+    let _ = std::fs::create_dir_all(&updates);
+    if let Ok(exe) = std::env::current_exe() {
+        let install = stage::detect(&exe, std::env::consts::OS, &|_| true);
+        if let Some(line) = apply::recover(&install.root, &updates, current_version()) {
+            log::warn!("update: {line}");
+        }
     }
-    if app.services.http_get.is_none() || app.services.http_download.is_none() {
-        return None;
+    apply::register_instance(&updates)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The arguments a restart keeps: the control port (automation), nothing else.
+fn restart_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--control"
+            && let Some(port) = it.next().filter(|p| p.parse::<u16>().is_ok())
+        {
+            out.extend([a.clone(), port.clone()]);
+        }
     }
+    out
+}
+
+/// The host, once its window is up: tell the update helper this start was healthy.
+pub fn started_healthy() {
+    #[cfg(not(target_arch = "wasm32"))]
+    apply::report_healthy(current_version());
+}
+
+/// Whether an update left a session for this start to reopen.
+pub fn session_pending() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let exe = std::env::current_exe().ok();
-        install::method(app.updater.kind(), exe.as_deref())
+        default_updates_dir().is_some_and(|d| session::pending(&d, current_version()))
     }
     #[cfg(target_arch = "wasm32")]
     {
-        None
+        false
     }
 }
 
-/// Download, verify and apply the release found (Update now).
-pub fn start_install(app: &mut SolveApp, ctx: &egui::Context) {
-    let (Some(release), Some(method), Some(get), Some(download)) =
-        (app.updater.release.clone(), install_method(app), app.services.http_get.clone(), app.services.http_download.clone())
-    else {
-        return;
-    };
-    if app.updater.job.is_some() {
-        return;
-    }
-    let kind = app.updater.kind().clone();
-    let progress = Arc::new(install::Progress::default());
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.updater.installed = None;
-    app.updater.job = Some((rx, progress.clone()));
+/// Reopen the designs an update closed (after the host started autosave). Returns how many.
+pub fn restore_session(app: &mut SolveApp) -> usize {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let ctx = ctx.clone();
-        let staging = std::env::temp_dir().join("solidcraft-update");
-        let net = install::Net { get, download };
-        let spawned = std::thread::Builder::new().name("update-install".into()).spawn(move || {
-            let result = install::run(&release, &kind, &method, std::env::consts::ARCH, &net, &staging, &progress);
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
-        if let Err(e) = spawned {
-            app.updater.job = None;
-            app.updater.installed = Some(Err(e.to_string()));
+        let Some(updates) = updates_dir(app) else { return 0 };
+        let Some(kept) = session::take(&updates, current_version()) else { return 0 };
+        let n = session::restore(app, &kept);
+        if n > 0 {
+            app.set_status(crate::i18n::format("updater.restored", &[("count", &n.to_string())]), false);
+        }
+        n
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = app;
+        0
+    }
+}
+
+/// Why Update and Restart can't run now, as a message id and its values (None: it can).
+fn blocked(app: &mut SolveApp) -> Option<(String, Vec<(&'static str, String)>)> {
+    if available(app).is_none() || app.services.http_download.is_none() {
+        return Some(("updater.unavailable".into(), Vec::new()));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let updates = updates_dir(app)?;
+        let others = apply::other_instances(&updates);
+        if others > 0 {
+            return Some(("updater.other_instances".into(), vec![("count", others.to_string())]));
+        }
+        match this_install().map(|i| i.kind) {
+            Some(stage::InstallKind::Unsupported(why)) => Some(("updater.unsupported".into(), vec![("reason", why)])),
+            None => Some(("updater.unsupported".into(), vec![("reason", "Nuclear couldn't tell where it is installed.".into())])),
+            Some(_) => None,
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (ctx, tx, release, method, get, download, kind);
-        app.updater.job = None;
+        Some(("updater.unavailable".into(), Vec::new()))
     }
 }
 
-fn poll_install(app: &mut SolveApp) {
-    let Some((rx, _)) = &app.updater.job else { return };
-    let result = match rx.try_recv() {
-        Ok(r) => r,
-        Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => Err("the update stopped".into()),
-    };
-    app.updater.job = None;
-    match &result {
-        Ok(install::Outcome::Installer(program, args)) => {
-            // The installer replaces this program: start it once SolidCraft has closed. On
-            // Windows the installer is followed by the new version (see install::relaunch_after).
-            app.updater.launch = Some(match std::env::current_exe() {
-                #[cfg(windows)]
-                Ok(exe) => install::relaunch_after(program, args, &exe),
-                _ => (program.clone(), args.clone()),
-            });
-            crate::documents::request_quit(app);
-        }
-        Ok(install::Outcome::Opened(dmg)) => {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let _ = std::process::Command::new("open").arg(dmg).spawn();
-            }
-            let _ = dmg;
-        }
-        Ok(install::Outcome::Restart(_)) => {}
-        Err(e) => log::warn!("update: {e}"),
-    }
-    app.updater.installed = Some(result);
+#[cfg(not(target_arch = "wasm32"))]
+fn this_install() -> Option<stage::Install> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    Some(stage::detect(&exe, std::env::consts::OS, &stage::can_write))
 }
 
-/// Restart now: close (asking about unsaved designs), then start the new version.
-pub fn restart(app: &mut SolveApp) {
-    if let Some(Ok(install::Outcome::Restart(program))) = &app.updater.installed {
-        app.updater.launch = Some((program.clone(), Vec::new()));
-        crate::documents::request_quit(app);
-    }
-}
-
-/// For the host, as SolidCraft exits: the program to start (the new version, an installer).
-pub fn take_launch(app: &mut SolveApp) -> Option<(PathBuf, Vec<String>)> {
-    app.updater.launch.take()
-}
-
-// ---- user interface ---------------------------------------------------------------------------
-
-/// The application bar's Update pill ("Update to 0.14.0"), at the right of `span`: it opens and
-/// closes the Update window. Returns its rect (None: not shown).
-pub fn button(app: &mut SolveApp, ui: &mut egui::Ui, span: egui::Rect, labeled: bool) -> Option<egui::Rect> {
-    let version = offered(app)?.version().to_string();
-    // "Update to 0.14.0" while the document tabs keep room; a short "Update" when they would be
-    // squeezed; the icon alone in a narrow bar.
-    let full = crate::i18n::format("update.button_version", &[("version", &version)]);
-    let labels = [full.as_str(), crate::i18n::tr("update.button")];
-    let (rect, response) = crate::toolbar::offer_pill(ui, span, labeled, &labels, TAB_ROOM, "update", "titlebar:update")?;
-    if response.on_hover_text(crate::i18n::format("update.available", &[("version", &version)])).clicked() {
-        app.updater.open = !app.updater.open;
-    }
-    Some(rect)
-}
-
-/// The Update card.
-pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
-    if !app.updater.open {
+/// Update and Restart: download, verify and stage the release on a worker; the rest follows in
+/// [`drive`].
+pub fn start_update(app: &mut SolveApp, ctx: &egui::Context) {
+    if busy_flow(app) || blocked(app).is_some() {
         return;
     }
-    let Some(release) = app.updater.release.clone() else {
-        app.updater.open = false;
-        return;
-    };
-    let kind = app.updater.kind().clone();
-    let install = install_method(app);
-    let managed = app.updater.managed_by().map(str::to_string);
-    let arch = std::env::consts::ARCH;
-    let t = Tokens::get();
-    let one_click = install.is_some() && !matches!(app.updater.installed, Some(Err(_)));
-    let downloading = app.updater.job.is_some();
-    let state = match &app.updater.installed {
-        _ if downloading => State::Downloading,
-        Some(Ok(install::Outcome::Restart(_))) => State::Restart,
-        Some(Ok(install::Outcome::Installer(..) | install::Outcome::Opened(_))) => State::Started,
-        _ => State::Offer,
-    };
-    let primary = match (&install, one_click) {
-        (Some(install::Method::Msi), true) => crate::i18n::tr("update.install_msi"),
-        (Some(install::Method::Dmg), true) => crate::i18n::tr("update.download_open"),
-        (Some(_), true) => crate::i18n::tr("update.update_now"),
-        _ if kind.system_managed() => crate::i18n::tr("update.release_page"),
-        _ => crate::i18n::tr("update.download"),
-    };
-    let download = if kind.system_managed() { crate::i18n::tr("update.release_page") } else { crate::i18n::tr("update.download") };
-    let (ok, cancel, apply) = match state {
-        State::Downloading => ("", crate::i18n::tr("ui.cancel"), None),
-        State::Restart => (crate::i18n::tr("update.restart"), crate::i18n::tr("update.restart_later"), None),
-        State::Started => ("", crate::i18n::tr("ui.close"), None),
-        // Managed: nothing here installs or downloads; the launcher does.
-        State::Offer if managed.is_some() => ("", crate::i18n::tr("update.later"), Some(crate::i18n::tr("update.skip"))),
-        State::Offer => (primary, crate::i18n::tr("update.later"), Some(crate::i18n::tr("update.skip"))),
-    };
-    let id = egui::Id::new("sc_update");
-    let mut also_download = false;
-    let (closed, answer) =
-        ui_kit::Window::new(id, "update", crate::i18n::tr("update.title")).cards(1.7).actions(ok, cancel, apply).show(ctx, true, |ui| {
-            ui_kit::text(ui, &crate::i18n::format("update.available", &[("version", release.version())]), ui_kit::Text::Report("available", false));
-            ui_kit::text(ui, &crate::i18n::format("update.you_have", &[("version", current_version())]), ui_kit::Text::Note("have"));
-            ui_kit::list_frame(ui, "release_notes", |ui| {
-                ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-                    if release.notes.trim().is_empty() {
-                        ui_kit::text(ui, crate::i18n::tr("update.no_notes"), ui_kit::Text::Note("no_notes"));
-                    } else {
-                        markdown(ui, &release.notes, &t);
-                    }
-                });
-            });
-            let asset = release.asset_for(&kind, arch).map(|a| a.name.clone());
-            if let Some(manager) = &managed {
-                ui_kit::text(ui, &crate::i18n::format("update.managed", &[("manager", manager)]), ui_kit::Text::Report("managed", false));
-            } else if let Some(cmd) = kind.update_command(asset.as_deref()) {
-                let how = match kind {
-                    InstallKind::Deb | InstallKind::Rpm | InstallKind::Snap { store: false } => "update.package_hint",
-                    _ => "update.system_hint",
-                };
-                ui_kit::text(ui, &crate::i18n::format(how, &[("kind", kind.label())]), ui_kit::Text::Report("how", false));
-                ui_kit::label_actions(ui, &cmd, |ui| {
-                    if ui_kit::button(ui, crate::i18n::tr("update.copy"), ui_kit::Button::Small).clicked() {
-                        ui.ctx().copy_text(cmd.clone());
-                    }
-                });
-            } else if let Some(name) = asset.as_ref().filter(|_| app.updater.installed.as_ref().is_none_or(|r| r.is_err())) {
-                ui_kit::text(ui, &crate::i18n::format("update.file", &[("file", name)]), ui_kit::Text::Note("file"));
-            }
-            match (&state, &app.updater.installed, &app.updater.job) {
-                (State::Downloading, _, Some((_, progress))) => {
-                    let done = progress.done.load(std::sync::atomic::Ordering::Relaxed);
-                    let total = progress.total.load(std::sync::atomic::Ordering::Relaxed).max(1);
-                    let mb = |b: u64| format!("{:.1}", b as f64 / 1_048_576.0);
-                    ui_kit::text(
-                        ui,
-                        &crate::i18n::format("update.downloading", &[("done", &mb(done)), ("total", &mb(total))]),
-                        ui_kit::Text::Report("downloading", false),
-                    );
-                    ui_kit::progress(ui, "download", done as f32 / total as f32);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                }
-                (State::Restart, ..) => {
-                    ui_kit::text(
-                        ui,
-                        &crate::i18n::format("update.installed", &[("version", release.version())]),
-                        ui_kit::Text::Report("installed", false),
-                    );
-                }
-                (_, Some(Ok(install::Outcome::Installer(..))), _) => {
-                    ui_kit::text(ui, crate::i18n::tr("update.installer_started"), ui_kit::Text::Report("installer", false));
-                }
-                (_, Some(Ok(install::Outcome::Opened(_))), _) => {
-                    ui_kit::text(ui, crate::i18n::tr("update.dmg_opened"), ui_kit::Text::Report("dmg", false));
-                }
-                (_, Some(Err(e)), _) => {
-                    ui_kit::text(ui, &crate::i18n::format("update.install_failed", &[("error", e)]), ui_kit::Text::Report("failed", true));
-                }
-                _ => {}
-            }
-            // With a one-click install the footer's main action installs; the download stays one click away.
-            if state == State::Offer && one_click {
-                also_download = ui_kit::button(ui, download, ui_kit::Button::Normal).clicked();
-            }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (Some(endpoint), Some(m), Some(download), Some(updates), Some(install)) =
+            (endpoint(app), available(app).cloned(), app.services.http_download.clone(), updates_dir(app), this_install())
+        else {
+            return;
+        };
+        let (os, arch) = manifest::platform();
+        let Some(package) = m.package_for(os, arch).cloned() else { return };
+        // Asked for by the user: an earlier failure of this version doesn't stop it.
+        let mut state = apply::State::load(&updates);
+        if state.attempts.remove(&m.version).is_some() {
+            state.save(&updates);
+        }
+        let progress = Arc::new(stage::Progress::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = progress.clone();
+        let ctx2 = ctx.clone();
+        let spawned = std::thread::Builder::new().name("update-prepare".into()).spawn(move || {
+            let _ = tx.send(stage::prepare(&m, &package, &endpoint, &download, &install, &updates, &shared));
+            ctx2.request_repaint();
         });
-    if let Some(area) = ctx.memory(|m| m.area_rect(id)) {
-        crate::scenario::publish_rect("update:window", area);
+        app.updater.flow = match spawned {
+            Ok(_) => Flow::Preparing(rx, progress),
+            Err(e) => Flow::Failed { key: "updater.err.io", detail: e.to_string() },
+        };
+        app.updater.open = true;
     }
-    let action = match (&state, answer) {
-        (State::Offer, ui_kit::Action::Ok) if one_click => Some("install"),
-        (State::Offer, ui_kit::Action::Ok) => Some("download"),
-        (State::Offer, ui_kit::Action::Apply) => Some("skip"),
-        (State::Offer, ui_kit::Action::Cancel) => Some("later"),
-        (State::Offer, _) if also_download => Some("download"),
-        (State::Restart, ui_kit::Action::Ok) => Some("restart"),
-        (State::Restart | State::Started, ui_kit::Action::Cancel) => Some("close"),
-        (State::Downloading, ui_kit::Action::Cancel) => Some("cancel_download"),
-        _ => None,
-    };
-    let now = unix_now();
-    match action {
-        Some("download") => {
-            let url = release.download_url(&kind, arch).to_string();
-            ctx.open_url(egui::OpenUrl::new_tab(url));
-            app.updater.open = false;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+    }
+}
+
+/// Cancel before the installation starts.
+pub fn cancel(app: &mut SolveApp) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = app;
+    #[cfg(not(target_arch = "wasm32"))]
+    match &app.updater.flow {
+        Flow::Preparing(_, progress) => progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed),
+        Flow::Waiting(staged, _) => {
+            let staged = staged.clone();
+            discard_staged(&staged);
+            app.updater.flow = Flow::Failed { key: "updater.cancelled", detail: String::new() };
         }
-        Some("skip") => {
-            app.preferences.update.skip(&release);
-            app.updater.open = false;
-        }
-        Some("later") => {
-            app.preferences.update.remind_later(now);
-            app.updater.open = false;
-        }
-        Some("install") => start_install(app, ctx),
-        Some("restart") => restart(app),
-        Some("close") => app.updater.open = false,
-        Some("cancel_download") => {
-            if let Some((_, progress)) = &app.updater.job {
-                progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
-        _ if closed => app.updater.open = false,
         _ => {}
     }
 }
 
-/// What the Update card shows below the notes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    /// A newer release: install or download it, skip it or be reminded.
-    Offer,
-    /// The package is downloading.
-    Downloading,
-    /// The update is installed and waits for a restart.
-    Restart,
-    /// An installer or disk image was started; nothing is left to do here.
-    Started,
+#[cfg(not(target_arch = "wasm32"))]
+fn discard_staged(staged: &stage::Staged) {
+    if staged.payload.components().any(|c| c.as_os_str() == stage::WORK_DIR) {
+        let _ = std::fs::remove_dir_all(&staged.payload);
+    }
 }
 
-/// Preferences ▸ General: the automatic check and Check now.
-pub fn prefs_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
-    let can = available(app);
-    let kind = app.updater.kind().clone();
-    // Where nothing can check (the browser app, development builds, the Flatpak), the box and
-    // Check now would do nothing: the note below says how this copy updates instead.
-    if can {
-        ui_kit::checkbox(ui, crate::i18n::tr("update.check_automatically"), &mut app.preferences.check_updates);
-        ui.horizontal_wrapped(|ui| {
-            let busy = app.updater.status == Status::Checking;
-            let (status, warning) = match (&app.updater.status, offered_or_newer(app)) {
-                (Status::Checking, _) => (crate::i18n::tr("update.checking").to_string(), false),
-                (Status::Failed(e), _) => (crate::i18n::format("update.failed", &[("error", e)]), true),
-                (_, Some(v)) => (crate::i18n::format("update.available", &[("version", &v)]), false),
-                (Status::UpToDate, None) => (crate::i18n::tr("update.up_to_date").to_string(), false),
-                (Status::Idle, None) => (String::new(), false),
-            };
-            if !status.is_empty() {
-                ui_kit::settings_badge(ui, &status, warning);
+#[cfg(not(target_arch = "wasm32"))]
+/// Work that must finish before Nuclear may close for the update.
+fn operation_running(app: &SolveApp) -> bool {
+    app.file_load.busy() || app.saving.is_some() || app.applying.is_some() || app.preview.busy
+}
+
+/// Advance the update: collect the staged package, wait for running work, protect the designs,
+/// hand over to the helper and close.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive(app: &mut SolveApp, ctx: &egui::Context) {
+    match std::mem::take(&mut app.updater.flow) {
+        Flow::Preparing(rx, progress) => match rx.try_recv() {
+            Ok(Ok(staged)) => app.updater.flow = Flow::Waiting(staged, unix_now()),
+            Ok(Err(f)) => app.updater.flow = Flow::Failed { key: f.key, detail: f.detail },
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                app.updater.flow = Flow::Preparing(rx, progress);
             }
-            let r = ui_kit::button(ui, crate::i18n::tr("update.check_now"), ui_kit::Button::Enabled(!busy));
-            crate::scenario::publish_rect("prefs:check_now", r.rect);
-            if r.clicked() {
-                let ctx = ui.ctx().clone();
-                check_now(app, &ctx);
+            Err(TryRecvError::Disconnected) => app.updater.flow = Flow::Failed { key: "updater.err.io", detail: "the download stopped".into() },
+        },
+        Flow::Waiting(staged, since) => {
+            // A feature dialog that is open is cancelled (its edit isn't part of the design yet);
+            // a sketch being edited is kept in the design as it is.
+            if app.dialog.is_some() {
+                crate::dialogs::cancel(app);
+            }
+            if operation_running(app) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                app.updater.flow = Flow::Waiting(staged, since);
+                return;
+            }
+            app.updater.flow = match hand_over(app, &staged) {
+                Ok(()) => Flow::Restarting,
+                Err(detail) => {
+                    discard_staged(&staged);
+                    Flow::Failed { key: "updater.err.protect", detail }
+                }
+            };
+        }
+        other => app.updater.flow = other,
+    }
+}
+
+/// Protect the open designs, write the helper's plan, copy the helper and ask to close.
+#[cfg(not(target_arch = "wasm32"))]
+fn hand_over(app: &mut SolveApp, staged: &stage::Staged) -> Result<(), String> {
+    let updates = updates_dir(app).ok_or("no updates folder")?;
+    let install = this_install().ok_or("Nuclear couldn't tell where it is installed")?;
+    if let stage::InstallKind::Unsupported(why) = &install.kind {
+        return Err(why.clone());
+    }
+    let kept = session::protect(app, &updates, &staged.version)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let helper_dir = updates.join("helper");
+    let _ = std::fs::remove_dir_all(&helper_dir);
+    std::fs::create_dir_all(&helper_dir).map_err(|e| format!("{}: {e}", helper_dir.display()))?;
+    let helper = helper_dir.join(if cfg!(windows) { "nuclear-update-helper.exe" } else { "nuclear-update-helper" });
+    std::fs::copy(&exe, &helper).map_err(|e| format!("copying the update helper: {e}"))?;
+    let elevated = install.kind == stage::InstallKind::Elevated;
+    let plan = apply::Plan {
+        from_version: current_version().to_string(),
+        to_version: staged.version.clone(),
+        root: install.root.clone(),
+        program: install.program.clone(),
+        payload: staged.payload.clone(),
+        entries: staged.entries.clone(),
+        updates: updates.clone(),
+        settings: app.updater.settings_dir.clone(),
+        settings_files: SETTINGS_FILES.iter().map(|s| s.to_string()).collect(),
+        args: app.updater.restart_args.clone(),
+        health_timeout_s: HEALTH_TIMEOUT_S,
+        elevated,
+    };
+    let plan_path = updates.join("plan.json");
+    let bytes = serde_json::to_vec_pretty(&plan).map_err(|e| e.to_string())?;
+    apply::write_atomic(&plan_path, &bytes).map_err(|e| format!("{}: {e}", plan_path.display()))?;
+    app.updater.launch = Some(if elevated {
+        // Windows asks for permission for the helper alone; Nuclear itself never runs elevated.
+        let q = |s: &Path| format!("'{}'", s.to_string_lossy().replace('\'', "''"));
+        (
+            PathBuf::from("powershell"),
+            vec![
+                "-NoProfile".into(),
+                "-NonInteractive".into(),
+                "-WindowStyle".into(),
+                "Hidden".into(),
+                "-Command".into(),
+                format!("Start-Process -FilePath {} -ArgumentList '{}',{} -Verb RunAs", q(&helper), apply::HELPER_ARG, q(&plan_path)),
+            ],
+        )
+    } else {
+        (helper, vec![apply::HELPER_ARG.to_string(), plan_path.to_string_lossy().into_owned()])
+    });
+    // The next start reopens these designs; the recovery checkpoints carry unsaved changes, so
+    // nothing asks "save changes?" on the way out.
+    app.preferences.open_designs = kept.tabs.iter().filter_map(|t| t.path.clone()).collect();
+    app.docs.quitting = None;
+    app.docs.closing = None;
+    app.quit_requested = true;
+    Ok(())
+}
+
+/// For the host, as Nuclear exits: the program to start (the update helper).
+pub fn take_launch(app: &mut SolveApp) -> Option<(PathBuf, Vec<String>)> {
+    app.updater.launch.take()
+}
+
+/// Help ▸ Check for Updates…: open the panel and check.
+pub fn open_panel(app: &mut SolveApp, ctx: &egui::Context) {
+    app.updater.open = true;
+    check_now(app, ctx);
+}
+
+// ---- the top-right status ---------------------------------------------------------------------
+
+/// The status line under the version, as the tooltip and the panel say it.
+fn status_text(app: &mut SolveApp, s: Status) -> String {
+    let key = match s {
+        Status::NotConfigured => "updater.status.not_configured",
+        Status::Unknown => "updater.status.not_checked",
+        Status::Checking => "updater.status.checking",
+        Status::UpToDate => "updater.status.up_to_date",
+        Status::Available if app.preferences.update.last_attempt > app.preferences.update.last_success => "updater.status.available_offline",
+        Status::Available => "updater.status.available",
+        Status::Offline => "updater.status.offline",
+        Status::Updating => "updater.status.updating",
+    };
+    crate::i18n::tr(key).to_string()
+}
+
+/// When the last successful check was, for the tooltip and the panel.
+fn last_checked(app: &SolveApp) -> String {
+    let at = app.preferences.update.last_success;
+    if at <= 0.0 {
+        return crate::i18n::tr("updater.never_checked").to_string();
+    }
+    crate::i18n::format("updater.last_checked", &[("when", &crate::recovery_ui::ago(at as u64))])
+}
+
+/// The version and update status in the top-right corner (`rect` from the toolbar's layout).
+/// `version` is the laid-out version text, None on a narrow bar (the status icon alone). Clicking
+/// it, or Enter/Space when it has the keyboard focus, opens the update panel.
+pub fn status_chip(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, version: Option<Arc<egui::Galley>>) {
+    let t = Tokens::get();
+    let s = status(app);
+    let text = status_text(app, s);
+    let name = format!("Nuclear {} — {text}", current_version());
+    let response = ui.interact(rect, ui.id().with("sc_update_status"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
+    crate::scenario::publish_target("titlebar:update_status", rect);
+    let hot = response.hovered() || response.has_focus();
+    ui.painter().rect_filled(rect, t.radius_sm, if hot { t.app_bar_hover_button } else { t.app_bar });
+    ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.0, t.app_bar_separator), egui::StrokeKind::Inside);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            Tokens::outset_radius(t.radius_sm.into(), 2.0),
+            Stroke::new(1.0, t.app_bar_text),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let icon_x = if version.is_some() { rect.left() + 16.0 } else { rect.center().x };
+    paint_status(ui, Rect::from_center_size(pos2(icon_x, rect.center().y), vec2(16.0, 16.0)), s, &t);
+    if let Some(galley) = version {
+        let at = pos2(rect.left() + CHIP_TEXT_X, rect.center().y - galley.size().y / 2.0);
+        crate::scenario::publish_handle("titlebar:version", pos2(at.x + galley.size().x / 2.0, rect.center().y));
+        ui.painter().galley(at, galley, t.app_bar_text);
+    }
+    let detail = match s {
+        Status::NotConfigured | Status::Updating | Status::Checking => text.clone(),
+        _ => format!("{text}\n{}", last_checked(app)),
+    };
+    let tip = format!("Nuclear {}\n{detail}", current_version());
+    if matches!(s, Status::Checking | Status::Updating) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    if response.on_hover_text(tip).clicked() {
+        app.updater.open = !app.updater.open;
+    }
+}
+
+/// The status icon: a checkmark (up to date), an amber alert (update available), a spinner
+/// (checking, updating), or a neutral circle with a dash (unknown, not set up) or a slash
+/// (couldn't check). Each also has its words, in the tooltip and the panel.
+fn paint_status(ui: &egui::Ui, r: Rect, s: Status, t: &Tokens) {
+    let p = ui.painter();
+    let c = r.center();
+    let radius = r.width() / 2.0 - 1.0;
+    let neutral = t.app_bar_text.gamma_multiply(0.75);
+    match s {
+        Status::UpToDate => {
+            p.circle_stroke(c, radius, Stroke::new(1.5, t.agent_ok));
+            p.line(vec![pos2(c.x - 3.5, c.y + 0.2), pos2(c.x - 1.0, c.y + 2.8), pos2(c.x + 3.8, c.y - 2.6)], Stroke::new(1.8, t.agent_ok));
+        }
+        Status::Available => {
+            let top = pos2(c.x, r.top() + 0.5);
+            let tri = vec![top, pos2(r.right() - 0.5, r.bottom() - 1.0), pos2(r.left() + 0.5, r.bottom() - 1.0)];
+            p.add(egui::Shape::convex_polygon(tri, t.warning, Stroke::NONE));
+            p.line_segment([pos2(c.x, c.y - 2.5), pos2(c.x, c.y + 2.0)], Stroke::new(1.8, t.app_bar));
+            p.circle_filled(pos2(c.x, c.y + 4.6), 1.1, t.app_bar);
+        }
+        Status::Checking | Status::Updating => {
+            let time = ui.input(|i| i.time) as f32;
+            let start = time * 5.0;
+            let points: Vec<egui::Pos2> = (0..=20)
+                .map(|k| start + k as f32 / 20.0 * std::f32::consts::PI * 1.4)
+                .map(|a| pos2(c.x + radius * a.cos(), c.y + radius * a.sin()))
+                .collect();
+            p.circle_stroke(c, radius, Stroke::new(1.5, neutral.gamma_multiply(0.35)));
+            p.line(points, Stroke::new(1.8, t.app_bar_text));
+        }
+        Status::Offline => {
+            p.circle_stroke(c, radius, Stroke::new(1.5, neutral));
+            p.line_segment([pos2(c.x - 3.5, c.y + 3.5), pos2(c.x + 3.5, c.y - 3.5)], Stroke::new(1.6, neutral));
+        }
+        Status::Unknown | Status::NotConfigured => {
+            p.circle_stroke(c, radius, Stroke::new(1.5, neutral));
+            p.line_segment([pos2(c.x - 3.0, c.y), pos2(c.x + 3.0, c.y)], Stroke::new(1.6, neutral));
+        }
+    }
+}
+
+// ---- the panel --------------------------------------------------------------------------------
+
+/// A row of the panel: a label and its value.
+fn row(ui: &mut egui::Ui, key: &str, label: &str, value: &str) {
+    ui_kit::label_actions(ui, label, |ui| {
+        ui_kit::text(ui, value, ui_kit::Text::Value(key, false));
+    });
+}
+
+/// The update panel.
+pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    if !app.updater.open {
+        return;
+    }
+    let s = status(app);
+    let text = status_text(app, s);
+    let installed = current_version().to_string();
+    let newest = app.updater.manifest.clone();
+    let can_update = available(app).is_some();
+    let why_not = if can_update { blocked(app) } else { None };
+    let language = app.preferences.language.clone();
+    let offline = app.preferences.update.last_attempt > app.preferences.update.last_success;
+    let busy = busy_flow(app);
+    let restarting = matches!(app.updater.flow, Flow::Restarting);
+    let primary = if can_update && !busy && why_not.is_none() && !offline { crate::i18n::tr("updater.update_restart") } else { "" };
+    let secondary = if busy && !restarting { crate::i18n::tr("ui.cancel") } else { crate::i18n::tr("ui.close") };
+    let check = if busy || endpoint(app).is_none() { None } else { Some(crate::i18n::tr("updater.check_now")) };
+    let checked = last_checked(app);
+    let id = egui::Id::new("sc_update_panel");
+    let (closed, answer) =
+        ui_kit::Window::new(id, "update", crate::i18n::tr("updater.title")).cards(1.6).actions(primary, secondary, check).show(ctx, true, |ui| {
+            let t = Tokens::get();
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                paint_status_on_panel(ui, r, s, &t);
+                ui_kit::text(ui, &text, ui_kit::Text::Report("status", matches!(s, Status::Offline)));
+            });
+            if !matches!(s, Status::NotConfigured) {
+                ui_kit::text(ui, &checked, ui_kit::Text::Note("last_checked"));
+            }
+            row(ui, "installed", crate::i18n::tr("updater.installed_version"), &installed);
+            if let Some(m) = newest.as_ref().filter(|_| matches!(s, Status::Available | Status::Updating)) {
+                row(ui, "available", crate::i18n::tr("updater.available_version"), &m.version);
+                let (os, arch) = manifest::platform();
+                if let Some(p) = m.package_for(os, arch) {
+                    row(ui, "size", crate::i18n::tr("updater.download_size"), &format!("{:.1} MB", p.size as f64 / 1_048_576.0));
+                }
+                let notes = m.notes_for(&language);
+                if !notes.trim().is_empty() {
+                    ui_kit::text(ui, crate::i18n::tr("updater.whats_new"), ui_kit::Text::Heading("whats_new"));
+                    ui_kit::list_frame(ui, "release_notes", |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical().max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
+                            markdown(ui, notes, &t);
+                        });
+                    });
+                }
+                match manifest::offer(m, &installed, os, arch) {
+                    Offer::Incompatible(manifest::Incompatible::NoPackage) => {
+                        ui_kit::text(ui, crate::i18n::tr("updater.incompatible.no_package"), ui_kit::Text::Report("incompatible", true));
+                    }
+                    Offer::Incompatible(manifest::Incompatible::TooOld(v)) => {
+                        ui_kit::text(
+                            ui,
+                            &crate::i18n::format("updater.incompatible.too_old", &[("version", &v)]),
+                            ui_kit::Text::Report("incompatible", true),
+                        );
+                    }
+                    _ => {}
+                }
+                if offline && !busy {
+                    ui_kit::text(ui, crate::i18n::tr("updater.offline_download"), ui_kit::Text::Report("offline", true));
+                }
+            }
+            if let Some((key, values)) = why_not.as_ref().filter(|_| !busy) {
+                let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                ui_kit::text(ui, &crate::i18n::format(key, &values), ui_kit::Text::Report("blocked", true));
+            }
+            flow_rows(app, ui);
+            if can_update && !busy && why_not.is_none() && !offline {
+                ui_kit::text(ui, crate::i18n::tr("updater.restart_note"), ui_kit::Text::Note("restart_note"));
+            }
+            if let Some((ok, notice)) = &app.updater.notice {
+                ui_kit::text(ui, notice, ui_kit::Text::Report("notice", !ok));
             }
         });
+    if let Some(area) = ctx.memory(|m| m.area_rect(id)) {
+        crate::scenario::publish_rect("update:panel", area);
     }
-    let note = if kind == InstallKind::Web {
-        crate::i18n::tr("update.prefs_web").to_string()
-    } else if can && let Some(manager) = app.updater.managed_by().map(str::to_string) {
-        crate::i18n::format("update.prefs_managed", &[("version", current_version()), ("manager", &manager)])
-    } else if can {
-        crate::i18n::format("update.prefs_note", &[("version", current_version()), ("kind", kind.label())])
-    } else if let InstallKind::Flatpak(id) = &kind {
-        crate::i18n::format("update.prefs_flatpak", &[("version", current_version()), ("command", &format!("flatpak update {id}"))])
-    } else {
-        crate::i18n::format("update.prefs_dev", &[("version", current_version())])
-    };
-    ui_kit::text(ui, &note, ui_kit::Text::Hint("updates"));
-    if let Some(v) = offered_or_newer(app)
-        && offered(app).is_none()
-        && ui_kit::button(ui, crate::i18n::format("update.show", &[("version", &v)]), ui_kit::Button::Normal).clicked()
-    {
-        app.updater.open = true;
+    match answer {
+        ui_kit::Action::Ok => start_update(app, ctx),
+        ui_kit::Action::Apply => check_now(app, ctx),
+        ui_kit::Action::Cancel if busy && !restarting => cancel(app),
+        ui_kit::Action::Cancel => app.updater.open = false,
+        ui_kit::Action::None if closed && !busy => app.updater.open = false,
+        _ => {}
     }
 }
 
-/// The newer version found, if any (offered or skipped).
-fn offered_or_newer(app: &SolveApp) -> Option<String> {
-    app.updater.release.as_ref().filter(|r| is_newer(&r.tag, current_version())).map(|r| r.version().to_string())
+fn paint_status_on_panel(ui: &egui::Ui, r: Rect, s: Status, t: &Tokens) {
+    // The panel is a card, not the application bar: the same glyphs in its own colours.
+    let mut tokens = *t;
+    tokens.app_bar_text = ui.visuals().text_color();
+    tokens.app_bar = ui.visuals().panel_fill;
+    paint_status(ui, r, s, &tokens);
+}
+
+/// The progress of an update under way, or how the last attempt ended.
+fn flow_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
+    match &app.updater.flow {
+        Flow::Idle => {}
+        #[cfg(not(target_arch = "wasm32"))]
+        Flow::Preparing(_, progress) => {
+            let done = progress.done.load(std::sync::atomic::Ordering::Relaxed);
+            let total = progress.total.load(std::sync::atomic::Ordering::Relaxed).max(1);
+            let mb = |b: u64| format!("{:.1}", b as f64 / 1_048_576.0);
+            let line = match progress.phase() {
+                stage::Phase::Downloading => crate::i18n::format("updater.phase.downloading", &[("done", &mb(done)), ("total", &mb(total))]),
+                stage::Phase::Verifying => crate::i18n::tr("updater.phase.verifying").to_string(),
+                stage::Phase::Unpacking => crate::i18n::tr("updater.phase.unpacking").to_string(),
+                stage::Phase::Staging => crate::i18n::tr("updater.phase.staging").to_string(),
+            };
+            ui_kit::text(ui, &line, ui_kit::Text::Report("phase", false));
+            let fraction = if progress.phase() == stage::Phase::Downloading { done as f32 / total as f32 } else { 1.0 };
+            ui_kit::progress(ui, "download", fraction);
+            ui_kit::text(ui, crate::i18n::tr("updater.cancel_note"), ui_kit::Text::Note("cancel_note"));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Flow::Waiting(..) => {
+            ui_kit::text(ui, crate::i18n::tr("updater.phase.waiting"), ui_kit::Text::Report("phase", false));
+            ui_kit::text(ui, crate::i18n::tr("updater.cancel_note"), ui_kit::Text::Note("cancel_note"));
+        }
+        Flow::Restarting => {
+            ui_kit::text(ui, crate::i18n::tr("updater.phase.restarting"), ui_kit::Text::Report("phase", false));
+        }
+        Flow::Failed { key, detail } => {
+            let line = if *key == "updater.cancelled" {
+                crate::i18n::tr(key).to_string()
+            } else {
+                let what = crate::i18n::tr(key).to_string();
+                if detail.is_empty() { what } else { format!("{what} ({detail})") }
+            };
+            ui_kit::text(ui, &line, ui_kit::Text::Report("failed", *key != "updater.cancelled"));
+        }
+    }
+}
+
+/// Preferences ▸ General ▸ Updates.
+pub fn prefs_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let configured = endpoint(app).is_some();
+    if configured {
+        ui_kit::checkbox(ui, crate::i18n::tr("update.check_automatically"), &mut app.preferences.check_updates);
+        let labels: Vec<String> = INTERVALS.iter().map(|h| crate::i18n::tr(&format!("updater.interval.{h}")).to_string()).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let mut selected = INTERVALS.iter().position(|h| *h == app.preferences.update_interval_hours).unwrap_or(1);
+        ui_kit::label_actions(ui, crate::i18n::tr("updater.prefs.interval"), |ui| {
+            if ui_kit::segmented(ui, &mut selected, &labels, ui_kit::Segments { intrinsic: true, small: true, ..Default::default() })
+                && let Some(h) = INTERVALS.get(selected)
+            {
+                app.preferences.update_interval_hours = *h;
+            }
+        });
+        let channels = [crate::i18n::tr("updater.channel.stable"), crate::i18n::tr("updater.channel.beta")];
+        let mut selected = manifest::CHANNELS.iter().position(|c| *c == app.preferences.update_channel).unwrap_or(0);
+        ui_kit::label_actions(ui, crate::i18n::tr("updater.prefs.channel"), |ui| {
+            if ui_kit::segmented(ui, &mut selected, &channels, ui_kit::Segments { intrinsic: true, small: true, ..Default::default() })
+                && let Some(c) = manifest::CHANNELS.get(selected)
+                && app.preferences.update_channel != *c
+            {
+                app.preferences.update_channel = c.to_string();
+                app.updater.manifest = None;
+            }
+        });
+        let r = ui_kit::button(ui, crate::i18n::tr("updater.check_now"), ui_kit::Button::Enabled(app.updater.checking.is_none()));
+        crate::scenario::publish_rect("prefs:check_now", r.rect);
+        if r.clicked() {
+            let ctx = ui.ctx().clone();
+            app.updater.open = true;
+            check_now(app, &ctx);
+        }
+    }
+    let note = if configured {
+        crate::i18n::format("updater.prefs.note", &[("version", current_version())])
+    } else {
+        crate::i18n::format("updater.prefs.not_configured", &[("version", current_version())])
+    };
+    ui_kit::text(ui, &note, ui_kit::Text::Hint("updates"));
+}
+
+// ---- control channel --------------------------------------------------------------------------
+
+/// `ui.update {action?: check|open|close|install|cancel}`: the update status (and an action).
+pub fn control(app: &mut SolveApp, ctx: &egui::Context, p: &Value) -> Value {
+    match p.get("action").and_then(Value::as_str) {
+        Some("check") => {
+            app.updater.last_manual = 0.0;
+            check_now(app, ctx);
+        }
+        Some("open") => app.updater.open = true,
+        Some("close") => app.updater.open = false,
+        Some("install") => start_update(app, ctx),
+        Some("cancel") => cancel(app),
+        _ => {}
+    }
+    let s = status(app);
+    let flow = match &app.updater.flow {
+        Flow::Idle => json!({"step": "idle"}),
+        #[cfg(not(target_arch = "wasm32"))]
+        Flow::Preparing(_, p) => json!({
+            "step": format!("{:?}", p.phase()).to_lowercase(),
+            "done": p.done.load(std::sync::atomic::Ordering::Relaxed),
+            "total": p.total.load(std::sync::atomic::Ordering::Relaxed),
+        }),
+        #[cfg(not(target_arch = "wasm32"))]
+        Flow::Waiting(..) => json!({"step": "waiting"}),
+        Flow::Restarting => json!({"step": "restarting"}),
+        Flow::Failed { key, detail } => json!({"step": "failed", "error": key, "detail": detail}),
+    };
+    json!({
+        "status": format!("{s:?}"),
+        "text": status_text(app, s),
+        "installed": current_version(),
+        "available": available(app).map(|m| m.version.clone()),
+        "newest": app.updater.manifest.as_ref().map(|m| m.version.clone()),
+        "last_success": app.preferences.update.last_success,
+        "last_attempt": app.preferences.update.last_attempt,
+        "last_error": app.updater.last_error,
+        "configured": endpoint(app).is_some(),
+        "open": app.updater.open,
+        "flow": flow,
+        "notice": app.updater.notice.as_ref().map(|(ok, text)| json!({"ok": ok, "text": text})),
+    })
 }
 
 // ---- release notes ----------------------------------------------------------------------------
@@ -1134,17 +1079,6 @@ pub enum Span {
     Text(String),
     Strong(String),
     Code(String),
-    /// A link's text and, for a web address (`https://`, `http://`), where it goes (#2943).
-    Link {
-        text: String,
-        url: Option<String>,
-    },
-}
-
-/// A link target the notes may open: web addresses only.
-fn web_url(url: &str) -> Option<String> {
-    let url = url.trim();
-    (url.starts_with("https://") || url.starts_with("http://")).then(|| url.to_string())
 }
 
 /// A block of the release notes.
@@ -1156,9 +1090,8 @@ pub enum Block {
     Item(usize, Vec<Span>),
 }
 
-/// The Markdown GitHub release notes use, enough to read them: headings, paragraphs (soft line
-/// breaks joined), `-`/`*` lists, `**strong**`, `` `code` ``, `[links](…)` and bare pull-request
-/// URLs (shown as `#123`, linking to them). Anything else shows as written.
+/// The Markdown release notes use: headings, paragraphs, `-`/`*` lists, `**strong**` and
+/// `` `code` ``. Links show as their text and open nothing: notes never send the user elsewhere.
 pub fn parse_markdown(src: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut para = String::new();
@@ -1197,7 +1130,7 @@ pub fn parse_markdown(src: &str) -> Vec<Block> {
     blocks
 }
 
-/// Inline spans of one block's text.
+/// Inline spans of one block's text; `[text](url)` keeps only its text.
 pub fn inline(text: &str) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut plain = String::new();
@@ -1213,8 +1146,7 @@ pub fn inline(text: &str) -> Vec<Span> {
             && end > 0
         {
             push_plain(&mut out, &mut plain);
-            let inner = after.get(..end).unwrap_or_default();
-            out.push(Span::Strong(strip_links(inner)));
+            out.push(Span::Strong(after.get(..end).unwrap_or_default().to_string()));
             rest = after.get(end + 2..).unwrap_or_default();
         } else if let Some(after) = rest.strip_prefix('`')
             && let Some(end) = after.find('`')
@@ -1226,27 +1158,8 @@ pub fn inline(text: &str) -> Vec<Span> {
             && let Some(close) = after.find("](")
             && let Some(end) = after.get(close + 2..).and_then(|s| s.find(')'))
         {
-            push_plain(&mut out, &mut plain);
-            let url = after.get(close + 2..close + 2 + end).and_then(web_url);
-            out.push(Span::Link { text: strip_links(after.get(..close).unwrap_or_default()), url });
+            plain.push_str(after.get(..close).unwrap_or_default());
             rest = after.get(close + 2 + end + 1..).unwrap_or_default();
-        } else if rest.starts_with("https://github.com/") {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let url = rest.get(..end).unwrap_or_default();
-            let tail = url.trim_end_matches(['.', ',', ')', ';']);
-            let number = tail.rsplit('/').next().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-            let kind = tail.rsplit('/').nth(1);
-            match (number, kind) {
-                (Some(n), Some("pull" | "issues")) => {
-                    push_plain(&mut out, &mut plain);
-                    out.push(Span::Link { text: format!("#{n}"), url: web_url(tail) });
-                    rest = rest.get(tail.len()..).unwrap_or_default();
-                }
-                _ => {
-                    plain.push_str(url);
-                    rest = rest.get(end..).unwrap_or_default();
-                }
-            }
         } else {
             plain.push(c);
             rest = rest.get(c.len_utf8()..).unwrap_or_default();
@@ -1256,17 +1169,8 @@ pub fn inline(text: &str) -> Vec<Span> {
     out
 }
 
-/// Link text inside bold: `**[x](y)**` → `x`.
-fn strip_links(s: &str) -> String {
-    inline(s)
-        .into_iter()
-        .map(|span| match span {
-            Span::Text(t) | Span::Strong(t) | Span::Code(t) | Span::Link { text: t, .. } => t,
-        })
-        .collect()
-}
-
 fn markdown(ui: &mut egui::Ui, src: &str, t: &Tokens) {
+    use egui::text::LayoutJob;
     let body = ui.visuals().text_color();
     let job = |spans: &[Span], size: f32, strong: bool, wrap: f32| {
         let mut job = LayoutJob::default();
@@ -1276,33 +1180,11 @@ fn markdown(ui: &mut egui::Ui, src: &str, t: &Tokens) {
                 Span::Text(s) => (s.as_str(), FontId::proportional(size), if strong { t.text } else { body }),
                 Span::Strong(s) => (s.as_str(), FontId::proportional(size), t.text),
                 Span::Code(s) => (s.as_str(), FontId::monospace(size - (t.font_body - t.font_small)), body),
-                Span::Link { text, .. } => (text.as_str(), FontId::proportional(size), t.accent),
             };
             job.append(text, 0.0, egui::TextFormat { font_id: font, color, ..Default::default() });
         }
         job
     };
-    // A laid-out text can't be clicked in parts: a block's web links follow it as buttons that
-    // open them in the browser (#2943), as the agent chat shows its links.
-    let links = |ui: &mut egui::Ui, spans: &[Span], indent: f32| {
-        let targets: Vec<(&str, &str)> = spans
-            .iter()
-            .filter_map(|s| match s {
-                Span::Link { text, url: Some(url) } => Some((text.as_str(), url.as_str())),
-                _ => None,
-            })
-            .collect();
-        if targets.is_empty() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(indent);
-            for (text, url) in targets {
-                ui.hyperlink_to(RichText::new(text).size(t.font_caption), url).on_hover_text(url);
-            }
-        });
-    };
-    // The notes wrap to the card; they never widen it, whatever their lines.
     let width = (ui.available_width() - 2.0 * t.space_8).max(60.0);
     for block in parse_markdown(src) {
         match block {
@@ -1312,25 +1194,26 @@ fn markdown(ui: &mut egui::Ui, src: &str, t: &Tokens) {
             }
             Block::Paragraph(spans) => {
                 ui.add(egui::Label::new(job(&spans, t.font_label, false, width)).wrap());
-                links(ui, &spans, 0.0);
                 ui.add_space(3.0);
             }
             Block::Item(depth, spans) => {
                 let indent = 6.0 + 12.0 * depth.min(4) as f32;
                 ui.horizontal_top(|ui| {
                     ui.add_space(indent);
-                    ui.label(RichText::new("•").size(crate::theme::Tokens::get().font_label));
+                    ui.painter().text(
+                        ui.cursor().min + vec2(0.0, t.font_label * 0.65),
+                        Align2::LEFT_CENTER,
+                        "•",
+                        FontId::proportional(t.font_label),
+                        body,
+                    );
+                    ui.add_space(10.0);
                     ui.add(egui::Label::new(job(&spans, t.font_label, false, width - indent - 14.0)).wrap());
                 });
-                links(ui, &spans, indent + 14.0);
             }
         }
     }
 }
 
-pub mod install;
-
-#[cfg(test)]
-mod install_tests;
 #[cfg(test)]
 mod tests;
