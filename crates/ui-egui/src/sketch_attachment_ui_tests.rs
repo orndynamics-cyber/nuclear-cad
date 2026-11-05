@@ -160,12 +160,15 @@ fn unsupported_modified_face_offers_explicit_fixed_plane_without_live_links() {
     h.step(&json!({"start":"sketch.create"})).unwrap();
     h.step(&json!({"click":{"world":[2.5,5,10]}})).unwrap();
     assert!(h.app.session.active_sketch.is_none());
-    assert!(h.app.dialog.as_ref().unwrap().error.is_some());
+    // Explained beside the controls (not as a refusal), with the technical error not repeated.
+    assert!(h.app.dialog.as_ref().unwrap().error.is_none());
+    assert!(h.app.status.is_none());
     assert_eq!(h.app.session.doc.to_json(), before);
     assert_eq!(h.app.session.undo.len(), undo);
     h.frames(4);
-    assert!(h.widget("Use fixed plane").is_some());
-    h.step(&json!({"widget":"Use fixed plane"})).unwrap();
+    assert!(h.widget("Use Fixed Plane").is_some());
+    assert!(h.widget("Choose Another Face").is_some());
+    h.step(&json!({"widget":"Use Fixed Plane"})).unwrap();
     let sketch = h.app.session.active_sketch.expect("explicit fixed choice succeeds for the actual planar surface");
     let FeatureKind::Sketch { plane: PlaneRef::Custom { plane }, sketch: geometry } = &h.app.session.doc.feature(sketch).unwrap().kind else {
         panic!("fixed choice must never create a durable-looking Face reference");
