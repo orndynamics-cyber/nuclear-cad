@@ -955,6 +955,7 @@ impl SolveApp {
     pub fn first_run_defaults(&mut self) {
         if self.preferences.viewport_background == theme::ViewportBackground::NuclearStudio {
             self.ui.show_grid = false;
+            self.preferences.ambient_occlusion = true;
         }
     }
 

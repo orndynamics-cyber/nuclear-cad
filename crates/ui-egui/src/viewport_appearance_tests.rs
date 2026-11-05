@@ -556,7 +556,9 @@ fn graphite_studio_is_the_default_and_keeps_assigned_colours() {
     use crate::theme::{self, Tokens, ViewportBackground};
     let mut app = SolveApp::new(Session::default(), Services::default());
     assert_eq!(app.preferences.viewport_background, ViewportBackground::NuclearStudio);
-    assert!(app.preferences.ambient_occlusion, "contact shading is on with the studio");
+    app.first_run_defaults();
+    assert!(app.preferences.ambient_occlusion, "a first run turns contact shading on with the studio");
+    assert!(!app.ui.show_grid, "and hides the ground grid");
     let look = app.preferences.studio_look().expect("the studio look is on by default");
     theme::set_studio(Some(look));
     assert_eq!(Tokens::get().body, theme::STUDIO_MATERIAL, "unassigned bodies get the satin default");

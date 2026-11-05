@@ -145,7 +145,7 @@ fn measurement_axis_distances_can_be_disabled_saved_and_restored_in_preferences(
     h.call("ui.prefs", json!({"open":"Graphics"}));
     // The kit's 24 pt rows scroll inside the bounded Preferences page.
     let page = crate::scenario::rect_of("prefs:page_body").unwrap();
-    for _ in 0..8 {
+    for _ in 0..32 {
         if page.contains_rect(crate::scenario::rect_of("prefs:measure_axis_distances").unwrap()) {
             break;
         }

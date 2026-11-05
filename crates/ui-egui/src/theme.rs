@@ -572,6 +572,10 @@ pub const STUDIO_GROUND: Color32 = Color32::from_rgb(0x34, 0x39, 0x3e);
 pub const STUDIO_SELECTION: Color32 = Color32::from_rgb(0xff, 0x7a, 0x18);
 pub const STUDIO_ANNOTATION_TEXT: Color32 = Color32::from_rgb(0xe7, 0xe9, 0xeb);
 pub const STUDIO_ANNOTATION_BG: Color32 = Color32::from_rgb(0x20, 0x25, 0x29);
+/// Nuclear Graphite Studio: a callout's thin border and leader line.
+pub const STUDIO_ANNOTATION_BORDER: Color32 = Color32::from_rgb(0x5c, 0x63, 0x6a);
+/// Nuclear Graphite Studio: the faint lit floor under the model (the lower illuminated role, a little lighter).
+pub const STUDIO_FLOOR: Color32 = Color32::from_rgb(0x53, 0x59, 0x5d);
 /// The satin silver-grey given to bodies without an assigned appearance.
 pub const STUDIO_MATERIAL: Color32 = Color32::from_rgb(0xb9, 0xb8, 0xb3);
 

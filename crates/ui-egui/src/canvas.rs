@@ -1324,7 +1324,7 @@ fn measure_line(app: &SolveApp, painter: &egui::Painter, proj: &Proj, r: &serde_
 /// border and a small radius, light text, a short orange accent at its side, and a fine leader
 /// line to what it measures (`anchor`). The text is always the measured value it is given.
 pub(crate) fn studio_callout(painter: &egui::Painter, rect: egui::Rect, anchor: Pos2, galley: std::sync::Arc<egui::Galley>) {
-    let border = Color32::from_rgb(0x5c, 0x63, 0x6a);
+    let border = crate::theme::STUDIO_ANNOTATION_BORDER;
     let near = egui::pos2(anchor.x.clamp(rect.left(), rect.right()), anchor.y.clamp(rect.top(), rect.bottom()));
     if anchor.distance(near) > 2.0 {
         painter.line_segment([anchor, near], Stroke::new(1.0, border));

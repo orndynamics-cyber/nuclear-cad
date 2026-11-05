@@ -925,10 +925,11 @@ preference_settings! {
     window_system: String = "auto".into(), PAGE_GRAPHICS;
     /// Exact graphics adapter name; empty selects automatically on the next start.
     graphics_adapter: String = String::new(), PAGE_GRAPHICS;
-    /// Soft contact shading in the GPU viewport; optional and applied immediately. On by default
-    /// with Nuclear Graphite Studio (`lenient` turns it on once for preferences still on the old
-    /// default background); off restores the flat shading of earlier releases.
-    ambient_occlusion: bool = true, PAGE_GRAPHICS;
+    /// Soft contact shading in the GPU viewport; optional and applied immediately. A first run
+    /// turns it on with Nuclear Graphite Studio (`SolveApp::first_run_defaults`), as does the
+    /// one-time move of preferences still on the old default background (`lenient`) and the
+    /// studio's reset; off is the flat shading of earlier releases and the Performance preset.
+    ambient_occlusion: bool = false, PAGE_GRAPHICS;
     /// Nuclear Graphite Studio: how strong the backdrop's gradient and its light behind the model
     /// are (0 flat, 1 the preset, up to 1.5).
     studio_gradient: f32 = 1.0, PAGE_GRAPHICS => slider("prefs.studio_gradient", 0.0..=1.5, 0.05, percent, "prefs:studio_gradient");

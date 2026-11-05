@@ -157,7 +157,7 @@ pub(crate) fn shadow_alpha(f: &Footprint) -> Vec<f32> {
     let mut contact: Vec<f32> = f.heights.iter().map(|h| if h.is_finite() { 1.0 - smooth(0.0, contact_reach, *h) } else { 0.0 }).collect();
     let mut soft: Vec<f32> = f.heights.iter().map(|h| if h.is_finite() { 1.0 - 0.75 * smooth(0.0, height, *h) } else { 0.0 }).collect();
     let span = (f.size[0].max(f.size[1])) as f32;
-    blur(&mut contact, f.size, ((span * 0.03).round() as usize).max(2));
+    blur(&mut contact, f.size, ((span * 0.05).round() as usize).max(3));
     blur(&mut soft, f.size, ((span * 0.07).round() as usize).max(2));
     let [w, h] = f.size;
     let mut out = Vec::with_capacity(contact.len());
@@ -224,7 +224,7 @@ fn floor(sc: &mut GpuScene, f: &Footprint, to_world: &dyn Fn(f64, f64, f64) -> [
     const SEGMENTS: usize = 64;
     let centre = [f.origin[0] + f.cell * f.size[0] as f64 * 0.5, f.origin[1] + f.cell * f.size[1] as f64 * 0.5];
     let radius = [f.cell * f.size[0] as f64 * 0.9 + f.height * 0.4, f.cell * f.size[1] as f64 * 0.9 + f.height * 0.4];
-    let lit = crate::theme::STUDIO_LOWER.lerp_to_gamma(egui::Color32::WHITE, 0.06);
+    let lit = crate::theme::STUDIO_FLOOR;
     // Rings from the middle out: alpha falls off smoothly to nothing.
     let rings: [(f64, f32); 6] = [(0.0, 0.18), (0.25, 0.165), (0.5, 0.12), (0.7, 0.065), (0.86, 0.02), (1.0, 0.0)];
     let colour = |a: f32| sc_colour(lit, a);

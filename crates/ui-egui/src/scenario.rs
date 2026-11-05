@@ -201,6 +201,9 @@ impl Harness {
         // And the earlier density, so the tests' window geometry stays put; the large Nuclear
         // HUD has its own tests.
         h.app.preferences.toolbar_density = crate::toolbar::Density::Comfortable;
+        // And the theme's own 3D view, whose colours the scenarios check; Nuclear Graphite
+        // Studio, the default view, has its own tests (`viewport_appearance_tests`).
+        h.app.preferences.viewport_background = crate::theme::ViewportBackground::Theme;
         // The selection info panel is off, so clicks in the view's corner reach the model as
         // the scenarios expect; `selection_info` tests turn it on.
         h.app.preferences.selection_info = false;
