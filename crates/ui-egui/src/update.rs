@@ -58,8 +58,10 @@ const FRESH_S: f64 = 8.0 * 24.0 * 3600.0;
 /// The intervals Preferences offers, in hours.
 pub const INTERVALS: [u32; 3] = [6, 24, 168];
 /// How long the new version has to start before the helper rolls back.
+#[cfg(not(target_arch = "wasm32"))]
 const HEALTH_TIMEOUT_S: u64 = 120;
 /// Settings files the helper keeps a copy of and restores on rollback.
+#[cfg(not(target_arch = "wasm32"))]
 const SETTINGS_FILES: [&str; 2] = ["app.ron", "graphics.json"];
 
 /// Why a request failed.
@@ -213,6 +215,9 @@ pub struct Updater {
     launch: Option<(PathBuf, Vec<String>)>,
     /// `NUCLEAR_UPDATE_CHECK=0`: no checks at all (automation).
     off: bool,
+    /// When the helper's outcome was last looked for: it writes it only after this (new) version
+    /// reported a healthy start, so the first minutes after a start keep looking.
+    outcome_polled: f64,
 }
 
 /// The endpoint this build updates from (None: updates aren't set up).
@@ -291,7 +296,15 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     }
     poll_check(app);
     #[cfg(not(target_arch = "wasm32"))]
-    drive(app, ctx);
+    {
+        let now = unix_now();
+        if app.updater.notice.is_none() && now - app.updater.started_at < 300.0 && now - app.updater.outcome_polled >= 1.0 {
+            app.updater.outcome_polled = now;
+            read_outcome(app);
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        drive(app, ctx);
+    }
     if app.updater.launch.is_some() && !app.quit_requested && !matches!(app.updater.flow, Flow::Restarting) {
         app.updater.launch = None;
     }
@@ -456,6 +469,7 @@ pub fn host_start(app: &mut SolveApp, settings: Option<PathBuf>, args: &[String]
     apply::register_instance(&updates)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The arguments a restart keeps: the control port (automation), nothing else.
 fn restart_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -580,6 +594,8 @@ pub fn start_update(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// Cancel before the installation starts.
 pub fn cancel(app: &mut SolveApp) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = app;
     #[cfg(not(target_arch = "wasm32"))]
     match &app.updater.flow {
         Flow::Preparing(_, progress) => progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed),
@@ -599,6 +615,7 @@ fn discard_staged(staged: &stage::Staged) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Work that must finish before Nuclear may close for the update.
 fn operation_running(app: &SolveApp) -> bool {
     app.file_load.busy() || app.saving.is_some() || app.applying.is_some() || app.preview.busy
@@ -900,7 +917,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             }
             flow_rows(app, ui);
             if can_update && !busy && why_not.is_none() && !offline {
-                ui_kit::text(ui, crate::i18n::tr("updater.restart_note"), ui_kit::Text::Hint("restart_note"));
+                ui_kit::text(ui, crate::i18n::tr("updater.restart_note"), ui_kit::Text::Note("restart_note"));
             }
             if let Some((ok, notice)) = &app.updater.notice {
                 ui_kit::text(ui, notice, ui_kit::Text::Report("notice", !ok));

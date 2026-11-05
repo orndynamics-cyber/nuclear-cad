@@ -469,7 +469,13 @@ fn apply(plan: &Plan, log: &mut Log) -> Result<(), (&'static str, String)> {
                 log.line(&format!("could not start the previous version: {e}"));
             }
             match undone {
-                Ok(()) => Err(("rolled_back", why)),
+                Ok(()) => {
+                    // Everything is back: the moved-aside folder is empty and the staged copy
+                    // isn't needed (the download is kept for a retry).
+                    remove_any(&work.join("previous"));
+                    remove_any(&journal.incoming);
+                    Err(("rolled_back", why))
+                }
                 Err(e) => Err(("rolled_back", format!("{why}; restoring the previous version also reported: {e}"))),
             }
         }

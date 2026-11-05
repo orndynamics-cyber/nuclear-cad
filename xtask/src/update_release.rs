@@ -108,7 +108,8 @@ fn keygen(o: &Opts) -> Result<(), String> {
         return Err(format!("{} exists; refusing to replace a release key", key.display()));
     }
     let pair = if o.opt("unencrypted").is_some() {
-        minisign::KeyPair::generate_unencrypted_keypair()
+        // Stored without a password (an empty one): staging only.
+        minisign::KeyPair::generate_encrypted_keypair(Some(String::new()))
     } else {
         let password = std::env::var("NUCLEAR_UPDATE_SIGNING_PASSWORD")
             .map_err(|_| "set NUCLEAR_UPDATE_SIGNING_PASSWORD (or pass --unencrypted for a staging key)")?;
@@ -319,9 +320,11 @@ fn secret_key() -> Result<minisign::SecretKey, String> {
         _ => return Err("set NUCLEAR_UPDATE_SIGNING_KEY (the secret key file's text) or NUCLEAR_UPDATE_SIGNING_KEY_FILE".into()),
     };
     let boxed = minisign::SecretKeyBox::from_string(&text).map_err(|e| format!("the signing key: {e}"))?;
-    // An unencrypted (staging) key takes an empty password without asking.
-    let password = Some(std::env::var("NUCLEAR_UPDATE_SIGNING_PASSWORD").unwrap_or_default());
-    boxed.into_secret_key(password).map_err(|e| format!("the signing key: {e}"))
+    match std::env::var("NUCLEAR_UPDATE_SIGNING_PASSWORD") {
+        Ok(password) if !password.is_empty() => boxed.into_secret_key(Some(password)).map_err(|e| format!("the signing key: {e}")),
+        // A staging key stored without a password.
+        _ => boxed.into_secret_key(Some(String::new())).map_err(|e| format!("the signing key (set NUCLEAR_UPDATE_SIGNING_PASSWORD): {e}")),
+    }
 }
 
 fn sign(o: &Opts) -> Result<(), String> {
