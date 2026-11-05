@@ -1,288 +1,50 @@
+//! Updates (docs/nuclear/updates.md): signed release information, the top-right status, staging a
+//! package, and the helper that swaps it in and rolls it back.
+
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[test]
-fn versions_compare_as_semver() {
-    assert!(is_newer("v0.10.0", "0.9.0"));
-    assert!(is_newer("v0.10.0", "0.9.12"), "0.10 is after 0.9.12, not before it as text would sort");
-    assert!(is_newer("v1.0.0", "0.10.0"));
-    assert!(!is_newer("v0.10.0", "0.10.0"));
-    assert!(!is_newer("v0.9.0", "0.10.0"));
-    // A release candidate is older than its release; the release is offered to it.
-    assert!(is_newer("v0.11.0", "0.11.0-rc.2"));
-    // A prerelease is never offered (releases/latest never returns one anyway).
-    assert!(!is_newer("v0.12.0-rc.1", "0.11.0"));
-    assert!(!is_newer("garbage", "0.9.0"));
-    assert!(!is_newer("v0.10.0", "not a version"));
+// ---- fixtures ---------------------------------------------------------------------------------
+
+/// A release key made for one test (never a real one).
+pub(crate) struct Keys {
+    pub public: String,
+    secret: minisign::SecretKey,
 }
 
-#[test]
-fn nightlies_count_as_the_release_they_follow() {
-    // Built from main after 0.10.0: not nagged about 0.10.0 itself.
-    assert!(!is_newer("v0.10.0", "0.10.0-nightly.20261015.37.1"));
-    assert!(!is_newer("v0.9.0", "0.10.0-nightly.20261015.37.1"));
-    // A newer stable release is offered.
-    assert!(is_newer("v0.11.0", "0.10.0-nightly.20261015.37.1"));
-    assert!(is_newer("v0.10.0", "0.9.0-nightly.20261014.36.1"));
-}
-
-fn probe(os: &str, release: bool, env: &[(&str, &str)], exe: &str, files: &[&str]) -> InstallKind {
-    let env: BTreeMap<String, String> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-    let get = |k: &str| env.get(k).cloned();
-    let exists = |p: &Path| files.iter().any(|f| f == p);
-    detect(&Probe { os, release_build: release, env: &get, exe: Some(PathBuf::from(exe)), exists: &exists, msi_dir: None })
-}
-
-#[test]
-fn install_kinds_are_told_apart() {
-    let home = "/home/me/Apps/solidcraft";
-    assert_eq!(probe("linux", false, &[("APPIMAGE", "/x.AppImage")], home, &[]), InstallKind::Dev, "dev builds never check");
-    assert_eq!(probe("linux", true, &[("FLATPAK_ID", APP_ID)], "/app/bin/solidcraft", &[]), InstallKind::Flatpak(APP_ID.into()));
-    let snap = |rev: &str| {
-        probe(
-            "linux",
-            true,
-            &[("SNAP", "/snap/solidcraft/12"), ("SNAP_NAME", "solidcraft"), ("SNAP_REVISION", rev)],
-            "/snap/solidcraft/12/usr/bin/solidcraft",
-            &[],
-        )
-    };
-    assert_eq!(snap("12"), InstallKind::Snap { store: true });
-    assert_eq!(snap("x3"), InstallKind::Snap { store: false }, "installed from a file with --dangerous");
-    assert_eq!(
-        probe("linux", true, &[("APPIMAGE", "/home/me/SolidCraft.AppImage")], "/tmp/.mount_SolidXYZ/usr/bin/solidcraft", &[]),
-        InstallKind::AppImage("/home/me/SolidCraft.AppImage".into())
-    );
-    // An empty variable doesn't count.
-    assert_eq!(probe("linux", true, &[("APPIMAGE", "")], "/opt/sc/bin/solidcraft", &[]), InstallKind::LinuxTarball);
-    assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &["/var/lib/dpkg/info/solidcraft.list", "/var/lib/rpm"]), InstallKind::Deb);
-    assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &["/var/lib/rpm"]), InstallKind::Rpm);
-    assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &["/usr/lib/sysimage/rpm"]), InstallKind::Rpm);
-    assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &[]), InstallKind::Other);
-    assert_eq!(probe("linux", true, &[], home, &[]), InstallKind::LinuxTarball);
-
-    let pf = [("ProgramFiles", "C:\\Program Files"), ("ProgramFiles(x86)", "C:\\Program Files (x86)")];
-    assert_eq!(probe("windows", true, &pf, "C:\\Program Files\\SolidCraft\\solidcraft.exe", &[]), InstallKind::WindowsMsi);
-    assert_eq!(probe("windows", true, &pf, "c:\\program files\\SolidCraft\\solidcraft.exe", &[]), InstallKind::WindowsMsi, "case-insensitive");
-    // "C:\Program Files Extra" is not under "C:\Program Files".
-    assert_eq!(probe("windows", true, &pf, "C:\\Program Files Extra\\solidcraft.exe", &[]), InstallKind::WindowsExe);
-    let portable = "C:\\Users\\me\\solidcraft-0.10.0-windows-x64-portable\\solidcraft.exe";
-    let cli = "C:\\Users\\me\\solidcraft-0.10.0-windows-x64-portable\\solidcraft-cli.exe";
-    // Path::parent splits on `\` only on Windows; this test describes the layout either way.
-    if cfg!(windows) {
-        assert_eq!(probe("windows", true, &pf, portable, &[cli]), InstallKind::WindowsPortable);
+impl Keys {
+    pub(crate) fn new() -> Keys {
+        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        Keys { public: kp.pk.to_base64(), secret: kp.sk }
     }
-    assert_eq!(probe("windows", true, &pf, "C:\\Users\\me\\Downloads\\SolidCraft-0.10.0-windows-x64.exe", &[]), InstallKind::WindowsExe);
-
-    assert_eq!(
-        probe("macos", true, &[], "/Applications/SolidCraft.app/Contents/MacOS/solidcraft", &[]),
-        InstallKind::MacApp("/Applications/SolidCraft.app".into())
-    );
-    assert_eq!(probe("macos", true, &[], "/usr/local/bin/solidcraft", &[]), InstallKind::Other);
-    assert_eq!(probe("macos", false, &[], "/Applications/SolidCraft.app/Contents/MacOS/solidcraft", &[]), InstallKind::Dev);
-    assert_eq!(probe("freebsd", true, &[], "/usr/local/bin/solidcraft", &[]), InstallKind::Other);
-    assert!(!InstallKind::Dev.checks() && !InstallKind::Web.checks() && InstallKind::Snap { store: true }.checks());
-    assert!(!InstallKind::Flatpak(APP_ID.into()).checks(), "the Flatpak has no network permission; Flatpak updates it");
-}
-
-#[test]
-fn portable_windows_layout_is_recognised() {
-    let exe = PathBuf::from("/portable/solidcraft.exe");
-    let get = |k: &str| (k == "ProgramFiles").then(|| "C:\\Program Files".to_string());
-    let exists = |p: &Path| p == Path::new("/portable/solidcraft-cli.exe");
-    assert_eq!(
-        detect(&Probe { os: "windows", release_build: true, env: &get, exe: Some(exe), exists: &exists, msi_dir: None }),
-        InstallKind::WindowsPortable
-    );
-}
-
-/// #1870: the installer's wizard can put SolidCraft anywhere, and it puts solidcraft-cli.exe
-/// beside it as the portable zip does. The folder it recorded is what tells its copy apart.
-#[test]
-fn an_msi_install_outside_program_files_is_recognised() {
-    let exe = PathBuf::from(r"D:\Program Files\SolidCraft\solidcraft.exe");
-    let get = |k: &str| match k {
-        "ProgramFiles" | "ProgramW6432" => Some(r"C:\Program Files".to_string()),
-        "ProgramFiles(x86)" => Some(r"C:\Program Files (x86)".to_string()),
-        _ => None,
-    };
-    // solidcraft-cli.exe is beside it.
-    let exists = |_: &Path| true;
-    let kind = |msi_dir: Option<&str>| {
-        detect(&Probe { os: "windows", release_build: true, env: &get, exe: Some(exe.clone()), exists: &exists, msi_dir: msi_dir.map(PathBuf::from) })
-    };
-    // The installer records [INSTALLFOLDER], which ends in a backslash; Windows paths ignore case.
-    assert_eq!(kind(Some(r"D:\Program Files\SolidCraft\")), InstallKind::WindowsMsi);
-    assert_eq!(kind(Some(r"d:\program files\solidcraft")), InstallKind::WindowsMsi);
-    // No installer copy here: the portable zip, as before.
-    assert_eq!(kind(None), InstallKind::WindowsPortable);
-    assert_eq!(kind(Some("")), InstallKind::WindowsPortable);
-    assert_eq!(kind(Some(r"D:\Program Files\SolidCraft2\")), InstallKind::WindowsPortable, "a folder whose name only starts the same");
-}
-
-/// The assets of v0.10.0, as published.
-fn release() -> Release {
-    let names = [
-        "SHA256SUMS.txt",
-        "solidcraft-0.10.0-linux-x86_64.AppImage",
-        "solidcraft-0.10.0-linux-x86_64.AppImage.zsync",
-        "solidcraft-0.10.0-linux-x86_64.tar.gz",
-        "solidcraft-0.10.0-linux-aarch64.tar.gz",
-        "SolidCraft-0.10.0-windows-x64.exe",
-        "solidcraft-linux-aarch64.AppImage",
-        "solidcraft-linux-aarch64.deb",
-        "solidcraft-linux-x86_64.AppImage",
-        "solidcraft-linux-x86_64.deb",
-        "solidcraft-linux-x86_64.flatpak",
-        "solidcraft-linux-x86_64.rpm",
-        "solidcraft-linux-x86_64.snap",
-        "solidcraft-macos-universal.dmg",
-        "solidcraft-windows-arm64-portable.zip",
-        "solidcraft-windows-arm64.msi",
-        "solidcraft-windows-x64-portable.zip",
-        "solidcraft-windows-x64.msi",
-        "solidcraft-windows-x86-portable.zip",
-        "solidcraft-windows-x86.msi",
-    ];
-    let assets: Vec<Value> = names
-        .iter()
-        .map(|n| json!({"name": n, "size": 10, "browser_download_url": format!("https://github.com/orndynamics-cyber/nuclear-cad/releases/download/v0.10.0/{n}")}))
-        .collect();
-    let body = json!({
-        "tag_name": "v0.10.0", "name": "SolidCraft v0.10.0", "body": "**What's new**\n\n- Surface tools.",
-        "html_url": "https://github.com/orndynamics-cyber/nuclear-cad/releases/tag/v0.10.0", "draft": false, "prerelease": false, "assets": assets,
-    });
-    Release::parse(body.to_string().as_bytes()).unwrap()
-}
-
-#[test]
-fn each_installation_gets_its_own_file() {
-    let r = release();
-    let name = |k: InstallKind, arch: &str| r.asset_for(&k, arch).map(|a| a.name.clone());
-    assert_eq!(name(InstallKind::AppImage("/a".into()), "x86_64").as_deref(), Some("solidcraft-linux-x86_64.AppImage"));
-    assert_eq!(name(InstallKind::AppImage("/a".into()), "aarch64").as_deref(), Some("solidcraft-linux-aarch64.AppImage"));
-    assert_eq!(name(InstallKind::Deb, "x86_64").as_deref(), Some("solidcraft-linux-x86_64.deb"));
-    assert_eq!(name(InstallKind::Rpm, "x86_64").as_deref(), Some("solidcraft-linux-x86_64.rpm"));
-    assert_eq!(name(InstallKind::LinuxTarball, "aarch64").as_deref(), Some("solidcraft-0.10.0-linux-aarch64.tar.gz"));
-    assert_eq!(name(InstallKind::WindowsMsi, "x86_64").as_deref(), Some("solidcraft-windows-x64.msi"));
-    assert_eq!(name(InstallKind::WindowsMsi, "aarch64").as_deref(), Some("solidcraft-windows-arm64.msi"));
-    assert_eq!(name(InstallKind::WindowsMsi, "x86").as_deref(), Some("solidcraft-windows-x86.msi"));
-    assert_eq!(name(InstallKind::WindowsPortable, "x86_64").as_deref(), Some("solidcraft-windows-x64-portable.zip"));
-    assert_eq!(name(InstallKind::WindowsExe, "x86_64").as_deref(), Some("SolidCraft-0.10.0-windows-x64.exe"));
-    assert_eq!(name(InstallKind::WindowsExe, "aarch64").as_deref(), Some("solidcraft-windows-arm64-portable.zip"));
-    assert_eq!(name(InstallKind::MacApp("/A.app".into()), "aarch64").as_deref(), Some("solidcraft-macos-universal.dmg"));
-    assert_eq!(name(InstallKind::Other, "x86_64"), None);
-    assert_eq!(name(InstallKind::Deb, "riscv64"), None);
-    // Download: the file, or the page when there is none or a package manager updates it.
-    assert_eq!(
-        r.download_url(&InstallKind::WindowsMsi, "x86_64"),
-        "https://github.com/orndynamics-cyber/nuclear-cad/releases/download/v0.10.0/solidcraft-windows-x64.msi"
-    );
-    assert_eq!(r.download_url(&InstallKind::Other, "x86_64"), "https://github.com/orndynamics-cyber/nuclear-cad/releases/tag/v0.10.0");
-    assert_eq!(r.download_url(&InstallKind::Flatpak(APP_ID.into()), "x86_64"), r.page);
-    assert_eq!(r.download_url(&InstallKind::Snap { store: true }, "x86_64"), r.page);
-    assert_eq!(
-        r.download_url(&InstallKind::Snap { store: false }, "x86_64"),
-        "https://github.com/orndynamics-cyber/nuclear-cad/releases/download/v0.10.0/solidcraft-linux-x86_64.snap"
-    );
-    assert_eq!(
-        InstallKind::Snap { store: false }.update_command(Some("solidcraft-linux-x86_64.snap")).as_deref(),
-        Some("sudo snap install --dangerous ./solidcraft-linux-x86_64.snap")
-    );
-    assert_eq!(InstallKind::Flatpak(APP_ID.into()).update_command(None).as_deref(), Some("flatpak update io.tangencylabs.solidcraft"));
-    assert_eq!(
-        InstallKind::Deb.update_command(Some("solidcraft-linux-x86_64.deb")).as_deref(),
-        Some("sudo apt install ./solidcraft-linux-x86_64.deb")
-    );
-    assert_eq!(InstallKind::WindowsMsi.update_command(None), None);
-}
-
-#[test]
-fn release_answers_are_checked() {
-    let r = release();
-    assert_eq!((r.tag.as_str(), r.version(), r.assets.len()), ("v0.10.0", "0.10.0", 20));
-    let bad = |v: Value| Release::parse(v.to_string().as_bytes()).is_err();
-    assert!(bad(json!({"tag_name": "v0.11.0-rc.1", "prerelease": true})));
-    assert!(bad(json!({"tag_name": "v0.11.0", "draft": true})));
-    assert!(bad(json!({"tag_name": "nightly"})));
-    assert!(Release::parse(b"<html>").is_err());
-    // Links elsewhere are dropped: the page falls back to the releases page, foreign assets go.
-    let r = Release::parse(
-        json!({"tag_name": "v1.0.0", "html_url": "https://evil.example/x", "assets": [
-            {"name": "solidcraft-windows-x64.msi", "browser_download_url": "https://evil.example/a.msi"},
-            {"name": "solidcraft-windows-x86.msi", "browser_download_url": "https://github.com/orndynamics-cyber/nuclear-cad/releases/download/v1.0.0/solidcraft-windows-x86.msi"},
-        ]})
-        .to_string()
-        .as_bytes(),
-    )
-    .unwrap();
-    assert_eq!(r.page, RELEASES_PAGE);
-    assert_eq!(r.assets.len(), 1);
-    assert_eq!(r.name, "Nuclear v1.0.0");
-    // Huge notes are cut (on a character boundary).
-    let r = Release::parse(json!({"tag_name": "v1.0.0", "body": "é".repeat(MAX_NOTES)}).to_string().as_bytes()).unwrap();
-    assert!(r.notes.len() <= MAX_NOTES + 8 && r.notes.ends_with('…'));
-}
-
-#[test]
-fn skip_and_remind_later() {
-    let r = release();
-    let mut m = Memo::default();
-    let now = 1_800_000_000.0;
-    assert!(m.offers(&r, "0.9.0", now));
-    assert!(!m.offers(&r, "0.10.0", now));
-    m.remind_later(now);
-    assert!(!m.offers(&r, "0.9.0", now + 3600.0));
-    assert!(m.offers(&r, "0.9.0", now + REMIND_DELAY_S + 1.0));
-    m.skip(&r);
-    assert!(!m.offers(&r, "0.9.0", now + REMIND_DELAY_S + 1.0), "a skipped version stays hidden");
-    let mut next = r.clone();
-    next.tag = "v0.11.0".into();
-    assert!(m.offers(&next, "0.9.0", now + REMIND_DELAY_S + 1.0), "a later version shows again");
-}
-
-#[test]
-fn every_launch_checks_and_the_open_app_checks_daily() {
-    let mut m = Memo::default();
-    let now = 1_800_000_000.0;
-    assert!(m.due(now, true), "the first start checks");
-    m.checked(now, &Ok(release()));
-    // Started this morning, checked then: the next start checks again at once.
-    assert!(m.due(now + 3600.0, true), "every start checks, whatever the daily schedule says");
-    assert!(m.due(now + 5.0, true));
-    // While it stays open: once a day.
-    assert!(!m.due(now + 3600.0, false));
-    assert!(m.due(now + CHECK_INTERVAL_S, false));
-    assert!(m.due(now - 2.0 * CHECK_INTERVAL_S, false), "a clock set back doesn't block checks for days");
-    // A failed check: the open app tries again an hour later; a new start checks anyway.
-    m.checked(now, &Err(FetchError::Failed("offline".into())));
-    assert!(!m.due(now + 60.0, false));
-    assert!(m.due(now + RETRY_AFTER_FAILURE_S, false));
-    assert!(m.due(now + 60.0, true));
-}
-
-#[test]
-fn the_rate_limit_holds_at_launch_too() {
-    let mut m = Memo::default();
-    let now = 1_800_000_000.0;
-    m.checked(now, &Err(FetchError::RateLimited { retry_after_s: 1800 }));
-    assert_eq!(m.rate_limited_until, now + 1800.0);
-    for launch in [false, true] {
-        assert!(!m.due(now + 1700.0, launch), "GitHub said to wait (launch: {launch})");
-        assert!(m.due(now + 1800.0, launch));
+    /// A minisign signature file over `bytes` with this trusted comment.
+    pub(crate) fn sign_with(&self, bytes: &[u8], comment: &str) -> String {
+        minisign::sign(None, &self.secret, std::io::Cursor::new(bytes), Some(comment), Some("test")).unwrap().into_string()
     }
-    // Absurd waits are capped at a day.
-    m.checked(now, &Err(FetchError::RateLimited { retry_after_s: u64::MAX }));
-    assert!(!m.due(now + 3600.0, true));
-    assert!(m.due(now + CHECK_INTERVAL_S, false));
-    // A clock set back more than a day doesn't keep the limit for days.
-    assert!(m.due(now - 2.0 * CHECK_INTERVAL_S, true));
+    /// The manifest's bytes and its signature, as the release tool makes them.
+    pub(crate) fn sign(&self, m: &manifest::Manifest) -> (Vec<u8>, String) {
+        let bytes = serde_json::to_vec_pretty(m).unwrap();
+        let sig = self.sign_with(&bytes, &manifest::trusted_comment(&m.channel, &m.version));
+        (bytes, sig)
+    }
 }
 
-/// A fresh folder for a test's feed file, removed with it.
-struct Scratch(PathBuf);
+/// A folder of its own under the system's temporary folder, removed afterwards.
+pub(crate) struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(name: &str) -> Scratch {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("nuclear-update-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -290,404 +52,729 @@ impl Drop for Scratch {
     }
 }
 
-fn scratch() -> Scratch {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("solidcraft-update-test-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    Scratch(dir)
-}
-
-/// A release one minor version past this build, as the `SOLIDCRAFT_UPDATE_FEED` file gives it.
-fn next_release_feed(dir: &Path) -> (PathBuf, String) {
-    let mut v = parse_version(current_version()).unwrap();
-    v = semver::Version::new(v.major, v.minor + 1, 0);
-    let path = dir.join("latest.json");
-    let body = json!({
-        "tag_name": format!("v{v}"),
-        "name": format!("SolidCraft {v}"),
-        "body": "## What's new\n\n- Faster rebuilds.",
-        "html_url": format!("https://github.com/orndynamics-cyber/nuclear-cad/releases/tag/v{v}"),
-        "assets": []
-    });
-    std::fs::write(&path, body.to_string()).unwrap();
-    (path, v.to_string())
-}
-
-/// Frames until the check in flight has been collected.
-fn wait_for_check(h: &mut crate::scenario::Harness) {
-    for _ in 0..500 {
-        h.frame();
-        if h.app.updater.rx.is_none() && h.app.updater.status != Status::Checking {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+fn release(version: &str, package: Option<manifest::Package>) -> manifest::Manifest {
+    let (os, arch) = manifest::platform();
+    manifest::Manifest {
+        schema: manifest::SCHEMA,
+        product: manifest::PRODUCT.into(),
+        channel: "stable".into(),
+        version: version.into(),
+        published: 1_800_000_000,
+        notes: [("en".to_string(), "- **Faster** fillets\n- Fixed [a crash](https://example.org)".to_string())].into(),
+        min_version: None,
+        packages: vec![package.unwrap_or(manifest::Package {
+            os: os.into(),
+            arch: arch.into(),
+            file: format!("packages/{version}/nuclear.zip"),
+            size: 10,
+            sha256: "0".repeat(64),
+        })],
     }
-    panic!("the update check didn't finish");
 }
 
-#[test]
-fn a_new_launch_checks_even_when_the_last_check_was_today() {
-    let dir = scratch();
-    let (feed, version) = next_release_feed(&dir.0);
-    let mut h = crate::scenario::Harness::new();
-    // Yesterday's version was started and checked this morning: no check due until tomorrow.
-    let now = unix_now();
-    h.app.preferences.update.last_check = now - 3600.0;
-    h.app.preferences.update.next_check = now + CHECK_INTERVAL_S - 3600.0;
-    h.app.updater.feed = Some(feed);
-    h.frame();
-    assert_eq!(h.app.updater.status, Status::Checking, "the launch checks at once");
-    wait_for_check(&mut h);
-    assert_eq!(h.app.updater.release.as_ref().map(|r| r.version().to_string()), Some(version.clone()));
-    assert!(h.app.preferences.update.next_check > now + CHECK_INTERVAL_S - 60.0, "the next check is a day later");
-    // While the app stays open it doesn't ask again before then.
-    h.frames(5);
-    assert!(h.app.updater.rx.is_none() && h.app.updater.status == Status::Idle);
-}
-
-#[test]
-fn turning_off_automatic_checks_stops_the_launch_check() {
-    let dir = scratch();
-    let (feed, _) = next_release_feed(&dir.0);
-    let mut h = crate::scenario::Harness::new();
-    h.app.preferences.check_updates = false;
-    h.app.updater.feed = Some(feed);
-    h.frames(3);
-    assert_eq!(h.app.updater.status, Status::Idle);
-    assert!(h.app.updater.release.is_none());
-}
-
-#[test]
-fn the_title_bar_offers_the_new_version_and_opens_the_update_window() {
-    let dir = scratch();
-    let (feed, version) = next_release_feed(&dir.0);
-    let mut h = crate::scenario::Harness::new();
-    let report = crate::scenario::rect_of("titlebar:report").unwrap();
-    assert!(crate::scenario::rect_of("titlebar:update").is_none(), "nothing offered before a check");
-    h.app.updater.feed = Some(feed);
-    h.frame();
-    wait_for_check(&mut h);
-    h.frames(2);
-    // An accent pill reading "Update to <version>", left of the Settings/Help/Report cluster.
-    let label = format!("Update to {version}");
-    let at = h.widget(&label).unwrap_or_else(|| panic!("no `{label}` in the title bar"));
-    let pill = crate::scenario::rect_of("titlebar:update").unwrap();
-    assert!(pill.contains(egui::pos2(at[0] as f32, at[1] as f32)));
-    let assistant = crate::scenario::rect_of("titlebar:assistant").unwrap();
-    assert!(pill.right() < assistant.left() && assistant.left() - pill.right() < 12.0, "beside Assistant: {pill:?} {assistant:?}");
-    assert!((pill.center().y - report.center().y).abs() < 1.0 && pill.height() <= report.height());
-    assert_eq!(crate::scenario::rect_of("titlebar:report"), Some(report), "Report a bug stays where it was");
-    assert!(!h.app.updater.open, "no window pops up by itself");
-    assert!(crate::scenario::rect_of("update:window").is_none());
-    // Clicking it opens the Update window (not a modal: the bar stays usable).
-    h.call("ui.click", json!({"x": pill.center().x, "y": pill.center().y}));
-    h.frames(2);
-    assert!(h.app.updater.open);
-    assert!(h.widget("Skip this version").is_some() && h.widget("Remind me later").is_some());
-    // Remind me later hides the pill.
-    let later = h.widget("Remind me later").unwrap();
-    h.call("ui.click", json!({"x": later[0], "y": later[1]}));
-    h.frames(2);
-    assert!(!h.app.updater.open);
-    assert!(h.widget(&label).is_none(), "Remind me later hides it");
-}
-
-#[test]
-fn the_pill_shortens_in_a_narrow_title_bar() {
-    let dir = scratch();
-    let (feed, version) = next_release_feed(&dir.0);
-    let mut h = crate::scenario::Harness::new();
-    h.app.updater.feed = Some(feed);
-    h.frame();
-    wait_for_check(&mut h);
-    let wide = crate::scenario::rect_of("titlebar:update").unwrap();
-    let label = format!("Update to {version}");
-    assert!(h.widget(&label).is_some());
-    // Narrower and narrower: the pill never grows, never reaches Report a bug, and its label gives
-    // way (to "Update", then the icon alone) before the document tabs run out of room.
-    let mut last = wide.width();
-    let mut shortened = false;
-    for width in [1000.0, 800.0, 700.0, 600.0, 520.0, 440.0] {
-        h.call("ui.resize", json!({"width": width, "height": 600}));
-        h.frames(3);
-        let report = crate::scenario::rect_of("titlebar:report").unwrap();
-        // Icon alone, it keeps the full text for screen readers.
-        let pill = crate::scenario::rect_of("titlebar:update").filter(|_| h.widget(&label).is_some() || h.widget("Update").is_some());
-        if let Some(p) = pill {
-            assert!(p.width() <= last + 0.5, "at {width}: {p:?} grew from {last}");
-            assert!(p.right() <= report.left(), "at {width}: {p:?} overlaps Report a bug {report:?}");
-            last = p.width();
-        }
-        shortened |= pill.is_none_or(|p| p.width() < wide.width());
-        if width == 1000.0 {
-            assert!(h.widget("Update").is_some() && h.widget(&label).is_none(), "the short label keeps room for the tabs");
-        }
+/// A zip with these files (path, content, executable).
+fn zip_of(path: &Path, files: &[(&str, &[u8], bool)]) {
+    let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, content, exec) in files {
+        // Stored, not compressed: the tests count downloaded bytes.
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).unix_permissions(if *exec {
+            0o755
+        } else {
+            0o644
+        });
+        w.start_file(*name, opts).unwrap();
+        w.write_all(content).unwrap();
     }
-    assert!(shortened, "the long label gives way in a narrow bar");
+    w.finish().unwrap();
 }
 
-#[test]
-fn the_memo_survives_with_the_preferences() {
-    let mut p = crate::prefs::Prefs::default();
-    assert!(p.check_updates);
-    p.update.skipped = "0.10.0".into();
-    p.update.remind_after = 5.0;
-    let back: crate::prefs::Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-    assert_eq!(back, p);
-    // Older preferences without these fields load with the defaults.
-    let old: crate::prefs::Prefs = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
-    assert!(old.check_updates && old.update == Memo::default());
-}
-
-#[test]
-fn release_notes_read_as_markdown() {
-    let md = "## What's new\n\n**Why 0.10:** a minor\nbump.\n\n- **Surface tools.** Revolve and `solidcraft-cli mcp`\n  continued ([#925](https://x/925)).\n  - nested\n* Fix by @a in https://github.com/orndynamics-cyber/nuclear-cad/pull/1064\n\nSee https://example.com/x.";
-    let b = parse_markdown(md);
-    assert_eq!(b.first(), Some(&Block::Heading(vec![Span::Text("What's new".into())])));
-    assert_eq!(b.get(1), Some(&Block::Paragraph(vec![Span::Strong("Why 0.10:".into()), Span::Text(" a minor bump.".into())])));
-    assert_eq!(
-        b.get(2),
-        Some(&Block::Item(
-            0,
-            vec![
-                Span::Strong("Surface tools.".into()),
-                Span::Text(" Revolve and ".into()),
-                Span::Code("solidcraft-cli mcp".into()),
-                Span::Text(" continued (".into()),
-                Span::Link { text: "#925".into(), url: Some("https://x/925".into()) },
-                Span::Text(").".into()),
-            ]
-        ))
-    );
-    assert_eq!(b.get(3), Some(&Block::Item(1, vec![Span::Text("nested".into())])));
-    assert_eq!(
-        b.get(4),
-        Some(&Block::Item(
-            0,
-            vec![
-                Span::Text("Fix by @a in ".into()),
-                Span::Link { text: "#1064".into(), url: Some("https://github.com/orndynamics-cyber/nuclear-cad/pull/1064".into()) }
-            ]
-        ))
-    );
-    assert_eq!(b.get(5), Some(&Block::Paragraph(vec![Span::Text("See https://example.com/x.".into())])));
-    // Unclosed markers and odd input show as written, without panicking.
-    for s in ["**open", "`tick", "[a](b", "[a]", "#", "- ", "é**", "https://github.com/", "**[x](y)**"] {
-        let _ = parse_markdown(s);
+fn package_for(zip: &Path, version: &str) -> manifest::Package {
+    let (os, arch) = manifest::platform();
+    manifest::Package {
+        os: os.into(),
+        arch: arch.into(),
+        file: format!("packages/{version}/nuclear.zip"),
+        size: std::fs::metadata(zip).unwrap().len(),
+        sha256: stage::sha256_file(zip).unwrap(),
     }
-    assert_eq!(inline("**[x](y)**"), vec![Span::Strong("x".into())]);
 }
 
-/// #2943: a release note's links keep where they go, so the window can open them; only web
-/// addresses are kept (a relative or other link shows as text that opens nothing).
-#[test]
-fn release_note_links_keep_their_web_targets() {
-    let spans = inline("[guide](https://docs.solidcraft.io/guide) and [file](file:///etc/passwd) and [rel](../x)");
-    let links: Vec<(String, Option<String>)> =
-        spans.into_iter().filter_map(|s| if let Span::Link { text, url } = s { Some((text, url)) } else { None }).collect();
-    assert_eq!(links, vec![("guide".into(), Some("https://docs.solidcraft.io/guide".into())), ("file".into(), None), ("rel".into(), None)]);
+/// A download that serves files from memory, continues a partial file (a range request), and can
+/// be told to drop the connection after some bytes.
+#[derive(Clone, Default)]
+struct Server {
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    cut_after: Arc<Mutex<Option<usize>>>,
+    requests: Arc<Mutex<Vec<(String, u64)>>>,
 }
 
+impl Server {
+    fn put(&self, url: &str, bytes: Vec<u8>) {
+        self.files.lock().unwrap().insert(url.to_string(), bytes);
+    }
+    fn download(&self) -> stage::HttpDownload {
+        let s = self.clone();
+        Arc::new(move |url: &str, to: &Path, progress: &dyn Fn(u64, Option<u64>) -> bool| {
+            let body = s.files.lock().unwrap().get(url).cloned().ok_or_else(|| FetchError::Failed("HTTP 404".into()))?;
+            let have = std::fs::metadata(to).map(|m| m.len()).unwrap_or(0);
+            s.requests.lock().unwrap().push((url.to_string(), have));
+            let rest = body.get(have as usize..).unwrap_or_default();
+            let cut = s.cut_after.lock().unwrap().take();
+            let send = cut.map_or(rest, |n| &rest[..n.min(rest.len())]);
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(to).map_err(|e| FetchError::Failed(e.to_string()))?;
+            for chunk in send.chunks(4096) {
+                f.write_all(chunk).map_err(|e| FetchError::Failed(e.to_string()))?;
+                if !progress(std::fs::metadata(to).map(|m| m.len()).unwrap_or(0), Some(body.len() as u64)) {
+                    return Err(FetchError::Failed("cancelled".into()));
+                }
+            }
+            if cut.is_some() {
+                return Err(FetchError::Failed("connection reset".into()));
+            }
+            Ok(())
+        })
+    }
+}
+
+fn endpoint(keys: &Keys) -> Endpoint {
+    Endpoint::new("https://updates.nuclear.example/", &keys.public).unwrap()
+}
+
+fn user_install(root: &Path) -> stage::Install {
+    stage::Install { root: root.to_path_buf(), program: "nuclear".into(), kind: stage::InstallKind::User }
+}
+
+// ---- signed release information ---------------------------------------------------------------
+
 #[test]
-fn releases_under_either_owner_are_accepted() {
-    let parse = |owner: &str| {
-        let base = format!("https://github.com/{owner}/releases");
-        Release::parse(
-            json!({"tag_name": "v1.0.0", "html_url": format!("{base}/tag/v1.0.0"), "assets": [
-                {"name": "solidcraft-windows-x64.msi", "browser_download_url": format!("{base}/download/v1.0.0/solidcraft-windows-x64.msi")},
-            ]})
-            .to_string()
-            .as_bytes(),
-        )
-        .unwrap()
-    };
-    let owner = "orndynamics-cyber/nuclear-cad";
-    let r = parse(owner);
-    assert_eq!(r.page, format!("https://github.com/{owner}/releases/tag/v1.0.0"));
-    assert_eq!(r.assets.len(), 1, "{owner}");
-    // Any other owner, repository, host or scheme is dropped.
-    for owner in [
-        "evil/nuclear-cad",
-        "orndynamics-cyber/nuclear-cad-evil",
-        "orndynamics-cyber.evil/nuclear-cad",
-        "tangency-labs/solidcraft",
-        "bherbruck/solidcraft",
+fn only_a_manifest_signed_by_the_release_key_for_its_channel_and_version_is_trusted() {
+    let keys = Keys::new();
+    let m = release("99.0.0", None);
+    let (bytes, sig) = keys.sign(&m);
+    assert_eq!(manifest::verify(&bytes, &sig, &keys.public, "stable").unwrap().version, "99.0.0");
+
+    // One changed byte.
+    let mut tampered = bytes.clone();
+    let at = tampered.iter().position(|b| *b == b'9').unwrap();
+    tampered[at] = b'8';
+    assert!(manifest::verify(&tampered, &sig, &keys.public, "stable").is_err(), "a changed manifest");
+    // Another key, even a valid one.
+    assert!(manifest::verify(&bytes, &sig, &Keys::new().public, "stable").is_err(), "another key");
+    assert!(manifest::verify(&bytes, &Keys::new().sign(&m).1, &keys.public, "stable").is_err(), "signed by someone else");
+    // No signature, or not one.
+    assert!(manifest::verify(&bytes, "", &keys.public, "stable").is_err());
+    assert!(manifest::verify(&bytes, "untrusted comment: x\nnot base64\n", &keys.public, "stable").is_err());
+    // A signed stable manifest offered as the beta channel, or a signature whose trusted comment
+    // names another version: refused.
+    assert!(manifest::verify(&bytes, &sig, &keys.public, "beta").is_err(), "another channel");
+    let other = keys.sign_with(&bytes, &manifest::trusted_comment("stable", "99.0.1"));
+    assert!(manifest::verify(&bytes, &other, &keys.public, "stable").is_err(), "another version in the signed comment");
+    // Another product, a newer schema, or a package path leaving the endpoint.
+    for broken in [
+        manifest::Manifest { product: "other".into(), ..m.clone() },
+        manifest::Manifest { schema: manifest::SCHEMA + 1, ..m.clone() },
+        manifest::Manifest { packages: vec![manifest::Package { file: "../../evil.zip".into(), ..m.packages[0].clone() }], ..m.clone() },
+        manifest::Manifest { packages: vec![manifest::Package { sha256: "xyz".into(), ..m.packages[0].clone() }], ..m.clone() },
     ] {
-        let r = parse(owner);
-        assert_eq!(r.page, RELEASES_PAGE, "{owner}");
-        assert!(r.assets.is_empty(), "{owner}");
+        let (bytes, sig) = keys.sign(&broken);
+        assert!(manifest::verify(&bytes, &sig, &keys.public, "stable").is_err(), "{broken:?}");
     }
-    assert!(!is_release_url("http://github.com/orndynamics-cyber/nuclear-cad/releases/x"));
-    assert!(!is_release_url("https://github.com.evil.example/orndynamics-cyber/nuclear-cad/releases/x"));
-    assert!(!is_release_url("https://github.com/orndynamics-cyber/nuclear-cad/issues/1"));
 }
 
 #[test]
-fn the_version_links_to_its_release_notes() {
-    // A release build opens the page of its own release; stable, candidate and nightly tags all exist.
-    for v in ["0.17.0", "0.21.0-rc.2", "0.20.0-nightly.20261023.69.1"] {
-        assert_eq!(release_notes_url(v, true), format!("https://github.com/orndynamics-cyber/nuclear-cad/releases/tag/v{v}"));
+fn backoff_grows_after_failures_and_never_passes_the_interval() {
+    let memo = |failures| Memo { last_attempt: 1000.0, failures, ..Default::default() };
+    let day = 24.0 * 3600.0;
+    assert_eq!(memo(0).next_check(day), 1000.0 + day);
+    assert_eq!(memo(1).next_check(day), 1000.0 + 300.0);
+    assert_eq!(memo(2).next_check(day), 1000.0 + 900.0);
+    assert!(memo(9).next_check(day) <= 1000.0 + 4.0 * 3600.0, "capped at a few hours");
+    assert!(memo(9).next_check(1800.0) <= 1000.0 + 1800.0, "never later than the interval");
+}
+
+// ---- the status in the top-right corner ---------------------------------------------------------
+
+/// A harness whose update endpoint is a fake server with this manifest (None: offline).
+struct Online {
+    h: crate::scenario::Harness,
+    keys: Keys,
+    answer: Arc<Mutex<Option<(Vec<u8>, String)>>>,
+    _dir: Scratch,
+}
+
+impl Online {
+    fn new() -> Online {
+        let keys = Keys::new();
+        let dir = Scratch::new("status");
+        let mut h = crate::scenario::Harness::new();
+        h.app.updater.endpoint = Some(Some(endpoint(&keys)));
+        h.app.updater.updates_dir = Some(dir.0.clone());
+        let answer: Arc<Mutex<Option<(Vec<u8>, String)>>> = Arc::new(Mutex::new(None));
+        let served = answer.clone();
+        h.app.services.http_get = Some(Arc::new(move |url: &str| {
+            let a = served.lock().unwrap().clone().ok_or_else(|| FetchError::Failed("offline".into()))?;
+            Ok(if url.ends_with(".minisig") { a.1.into_bytes() } else { a.0 })
+        }));
+        // Downloads aren't made in these tests; Update and Restart needs the service to be offered.
+        h.app.services.http_download =
+            Some(Arc::new(|_: &str, _: &Path, _: &dyn Fn(u64, Option<u64>) -> bool| Err(FetchError::Failed("not in tests".into()))));
+        Online { h, keys, answer, _dir: dir }
     }
-    // A development build has no release of its own: the release history, which is what the issue asks for.
-    assert_eq!(release_notes_url("0.17.0", false), "https://github.com/orndynamics-cyber/nuclear-cad/releases");
-    // Anything that is not a version never ends up in a URL.
-    assert_eq!(release_notes_url("0.1/../../x", true), "https://github.com/orndynamics-cyber/nuclear-cad/releases");
-}
-
-#[test]
-fn web_preferences_explain_reload_without_update_controls() {
-    let mut h = crate::scenario::Harness::new();
-    h.app.updater.kind = Some(InstallKind::Web);
-    let mut texts = Vec::new();
-    for _ in 0..2 {
-        let mut output = h.ctx.run_ui(egui::RawInput::default(), |ui| prefs_rows(&mut h.app, ui));
-        output.textures_delta.clear();
-        texts =
-            output.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+    fn serve(&self, m: Option<&manifest::Manifest>) {
+        *self.answer.lock().unwrap() = m.map(|m| self.keys.sign(m));
     }
-    assert!(!texts.iter().any(|t| t.contains("development build")), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == crate::i18n::tr("update.check_automatically")), "{texts:?}");
-    assert!(!texts.iter().any(|t| t == crate::i18n::tr("update.check_now")), "{texts:?}");
-    assert!(texts.iter().any(|t| t == crate::i18n::tr("update.prefs_web")), "{texts:?}");
-}
-
-fn no_env(_: &str) -> Option<String> {
-    None
-}
-
-fn record(path: &str) -> Vec<u8> {
-    json!({"apps": {"solidcraft": {"version": "0.25.1", "kind": "AppImage", "path": path, "installed_at": 1}}}).to_string().into_bytes()
-}
-
-#[test]
-fn the_variable_names_the_manager() {
-    let nothing = |_: &Path| None;
-    let kind = InstallKind::LinuxTarball;
-    let with = |value: &'static str| {
-        let env = move |k: &str| (k == MANAGED_ENV).then(|| value.to_string());
-        managed_by("linux", &env, Some(Path::new("/opt/sc/solidcraft")), &kind, &nothing)
-    };
-    assert_eq!(with("ArtCraft Launcher").as_deref(), Some("ArtCraft Launcher"));
-    assert_eq!(with("  Other \u{7}Manager\n").as_deref(), Some("Other Manager"), "padding and control characters are dropped");
-    assert_eq!(with("   "), None, "an empty value is not a manager");
-    assert_eq!(with(&"x".repeat(500).leak()[..]).map(|n| n.len()), Some(64), "a long name is cut");
-    assert_eq!(managed_by("linux", &no_env, Some(Path::new("/opt/sc/solidcraft")), &kind, &nothing), None);
-}
-
-#[test]
-fn the_launchers_record_marks_the_install_it_made() {
-    let exe = Path::new("/home/me/Apps/SolidCraft.AppImage");
-    let appimage = InstallKind::AppImage(exe.to_path_buf());
-    let env = |k: &str| (k == "HOME").then(|| "/home/me".to_string());
-    let seen = std::cell::RefCell::new(Vec::new());
-    let read = |bytes: Vec<u8>| {
-        let seen = &seen;
-        move |p: &Path| {
-            seen.borrow_mut().push(p.to_path_buf());
-            Some(bytes.clone())
+    /// Check for Updates, and wait for the answer.
+    fn check(&mut self) -> Value {
+        self.h.call("ui.update", json!({"action": "check"}));
+        for _ in 0..500 {
+            self.h.frame();
+            if self.h.app.updater.checking.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
-    };
-    // The AppImage the launcher recorded; the running executable is inside its mount.
-    let run = |path: &str| managed_by("linux", &env, Some(Path::new("/tmp/.mount_SolidXYZ/usr/bin/solidcraft")), &appimage, &read(record(path)));
-    assert_eq!(run("/home/me/Apps/SolidCraft.AppImage").as_deref(), Some("ArtCraft Launcher"));
-    assert_eq!(seen.borrow().as_slice(), [PathBuf::from("/home/me/.local/share/artcraft-launcher/installed.json")]);
-    // Another copy, a prefix that is not a folder of ours, the root and a relative path are not ours.
-    assert_eq!(run("/home/me/Apps/Other.AppImage"), None);
-    assert_eq!(run("/home/me/Apps/SolidCraft.AppImage.old"), None);
-    assert_eq!(run("/"), None);
-    assert_eq!(run("Apps/SolidCraft.AppImage"), None);
-    // No record, a damaged one, one without SolidCraft, and a record file of any other shape.
-    let one = |bytes: &'static [u8]| managed_by("linux", &env, Some(exe), &appimage, &|_: &Path| Some(bytes.to_vec()));
-    assert_eq!(one(b"{not json"), None);
-    assert_eq!(one(br#"{"apps": {"photocraft": {"path": "/home/me/Apps/SolidCraft.AppImage"}}}"#), None);
-    assert_eq!(one(br#"{"apps": {"solidcraft": {"path": 7}}}"#), None);
-    assert_eq!(one(b"[]"), None);
-    assert_eq!(managed_by("linux", &env, Some(exe), &appimage, &|_: &Path| None), None);
-    // XDG_DATA_HOME moves the record.
-    let xdg = |k: &str| (k == "XDG_DATA_HOME").then(|| "/data".to_string());
-    let paths = std::cell::RefCell::new(Vec::new());
-    managed_by("linux", &xdg, Some(exe), &appimage, &|p: &Path| {
-        paths.borrow_mut().push(p.to_path_buf());
-        None
-    });
-    assert_eq!(paths.into_inner(), [PathBuf::from("/data/artcraft-launcher/installed.json")]);
-}
-
-#[test]
-fn the_record_matches_folders_bundles_and_windows_paths() {
-    let nothing_else = |bytes: Vec<u8>| move |_: &Path| Some(bytes.clone());
-    // An unpacked tarball: the record names the folder, and the launcher's own HOME is no help,
-    // so the record is found beside the `apps` folder the app runs from.
-    let exe = Path::new("/home/me/.local/share/artcraft-launcher/apps/solidcraft/bin/solidcraft");
-    let read = |p: &Path| {
-        (p == Path::new("/home/me/.local/share/artcraft-launcher/installed.json"))
-            .then(|| record("/home/me/.local/share/artcraft-launcher/apps/solidcraft"))
-    };
-    let home = |k: &str| (k == "HOME").then(|| "/home/me/.local/share/artcraft-launcher/apps/solidcraft/home".to_string());
-    assert_eq!(managed_by("linux", &home, Some(exe), &InstallKind::LinuxTarball, &read).as_deref(), Some("ArtCraft Launcher"));
-    // macOS: the bundle.
-    let bundle = PathBuf::from("/Applications/SolidCraft.app");
-    let mac = InstallKind::MacApp(bundle.clone());
-    let exe = Path::new("/Applications/SolidCraft.app/Contents/MacOS/solidcraft");
-    let home = |k: &str| (k == "HOME").then(|| "/Users/me".to_string());
-    let read = |p: &Path| {
-        assert_eq!(p, Path::new("/Users/me/Library/Application Support/ArtCraft Launcher/installed.json"));
-        Some(record("/Applications/SolidCraft.app"))
-    };
-    assert_eq!(managed_by("macos", &home, Some(exe), &mac, &read).as_deref(), Some("ArtCraft Launcher"));
-    // Windows: case and the verbatim prefix don't matter, and the record is under LOCALAPPDATA.
-    let local = |k: &str| (k == "LOCALAPPDATA").then(|| r"C:\Users\me\AppData\Local".to_string());
-    let exe = Path::new(r"C:\Users\me\AppData\Local\Programs\SolidCraft\solidcraft.exe");
-    let read = nothing_else(record(r"\\?\c:\users\me\appdata\local\programs\solidcraft\SOLIDCRAFT.EXE"));
-    assert_eq!(managed_by("windows", &local, Some(exe), &InstallKind::WindowsExe, &read).as_deref(), Some("ArtCraft Launcher"));
-    let read = nothing_else(record(r"C:\Users\me\AppData\Local\Programs\SolidCraft2"));
-    assert_eq!(managed_by("windows", &local, Some(exe), &InstallKind::WindowsExe, &read), None, "a folder whose name only starts the same");
-    // Linux paths are case-sensitive.
-    let read = nothing_else(record("/OPT/SC"));
-    assert_eq!(managed_by("linux", &no_env, Some(Path::new("/opt/sc/solidcraft")), &InstallKind::LinuxTarball, &read), None);
-}
-
-/// A harness with a newer release found and the Update window open, on an AppImage that a
-/// launcher may manage. The host can download, so the one-click update is on offer unless managed.
-fn open_update_window(managed: Option<&str>) -> (crate::scenario::Harness, Scratch) {
-    let dir = scratch();
-    let (feed, _) = next_release_feed(&dir.0);
-    let mut h = crate::scenario::Harness::new();
-    let get: HttpGet = Arc::new(|_| Err(FetchError::Failed("offline".into())));
-    let download: install::HttpDownload = Arc::new(|_, _, _| Err(FetchError::Failed("offline".into())));
-    h.app.services.http_get = Some(get);
-    h.app.services.http_download = Some(download);
-    h.app.updater.kind = Some(InstallKind::AppImage("/home/me/SolidCraft.AppImage".into()));
-    h.app.updater.managed = Some(managed.map(str::to_string));
-    h.app.updater.feed = Some(feed);
-    h.frame();
-    wait_for_check(&mut h);
-    h.frames(2);
-    h.app.updater.open = true;
-    h.frames(3);
-    (h, dir)
-}
-
-#[test]
-fn a_managed_install_points_to_its_manager_instead_of_updating_itself() {
-    let (mut h, _dir) = open_update_window(Some("ArtCraft Launcher"));
-    assert_eq!(install_method(&mut h.app), None, "no AppImage self-replace");
-    assert!(h.widget("Update available: update Nuclear in ArtCraft Launcher").is_some());
-    for gone in ["Update now", "Download", "Open release page"] {
-        assert!(h.widget(gone).is_none(), "{gone} is not offered");
+        assert!(self.h.app.updater.checking.is_none(), "the check didn't finish");
+        self.h.frames(2);
+        self.h.call("ui.update", json!({}))["result"].clone()
     }
-    assert!(h.widget("Skip this version").is_some() && h.widget("Remind me later").is_some());
-    // It still checked and still shows the pill.
-    assert!(h.app.updater.release.is_some() && offered(&h.app).is_some());
-    assert!(crate::scenario::rect_of("titlebar:update").is_some());
 }
 
 #[test]
-fn an_unmanaged_install_updates_itself_as_before() {
-    let (mut h, _dir) = open_update_window(None);
-    assert_eq!(install_method(&mut h.app), Some(install::Method::AppImage("/home/me/SolidCraft.AppImage".into())));
-    assert!(h.widget("Update now").is_some());
-    assert!(h.widget("Download").is_some());
-    assert!(h.widget("Update available: update Nuclear in ArtCraft Launcher").is_none());
+fn a_build_without_an_update_endpoint_never_says_up_to_date() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.updater.endpoint = Some(None);
+    h.frames(2);
+    let v = h.call("ui.update", json!({"action": "check"}))["result"].clone();
+    assert_eq!(v["status"], "NotConfigured");
+    assert_eq!(v["configured"], false);
+    assert!(h.app.updater.checking.is_none(), "nothing is asked");
+    assert!(crate::scenario::rect_of("titlebar:update_status").is_some(), "the status is still shown");
+    assert!(crate::scenario::handle_at("titlebar:version").is_some(), "and the version");
+}
+
+#[test]
+fn the_status_shows_up_to_date_available_and_offline_from_real_answers() {
+    let mut o = Online::new();
+    assert_eq!(o.h.call("ui.update", json!({}))["result"].clone()["status"], "Unknown", "nothing checked yet: no checkmark");
+
+    // The newest release is this one: up to date, with the time of the check.
+    o.serve(Some(&release(current_version(), None)));
+    let v = o.check();
+    assert_eq!(v["status"], "UpToDate");
+    assert_eq!(v["text"], "You're up to date.");
+    assert!(v["last_success"].as_f64().unwrap() > 0.0);
+
+    // Offline: never the checkmark after a failed check.
+    o.serve(None);
+    let v = o.check();
+    assert_eq!(v["status"], "Offline");
+    assert!(v["last_error"].as_str().unwrap().contains("offline"));
+    assert_ne!(v["text"], "You're up to date.");
+
+    // A newer release: the amber alert, once announced in the status line.
+    let newer = release("99.0.0", None);
+    o.serve(Some(&newer));
+    let v = o.check();
+    assert_eq!(v["status"], "Available");
+    assert_eq!(v["text"], "Update available.");
+    assert_eq!(v["available"], "99.0.0");
+    assert_eq!(v["open"], true, "Check for Updates opens the panel when it finds one");
+    assert_eq!(o.h.app.preferences.update.notified, "99.0.0");
+    assert!(o.h.widget("Update and Restart").is_some(), "the panel offers the one action");
+    assert!(o.h.widget("Faster fillets").is_some(), "with the release notes");
+    assert!(o.h.widget("https://example.org").is_none(), "links in notes are text, never opened");
+    o.h.app.status = None;
+    o.check();
+    assert!(o.h.app.status.is_none(), "the same release isn't announced again");
+
+    // Offline again: the update stays known, and the panel says downloading needs a connection.
+    o.serve(None);
+    let v = o.check();
+    assert_eq!(v["status"], "Available");
+    assert_eq!(v["text"], crate::i18n::tr("updater.status.available_offline"));
+    assert!(o.h.widget("Update and Restart").is_none(), "no download offline");
+    assert!(o.h.widget(crate::i18n::tr("updater.offline_download")).is_some());
+}
+
+#[test]
+fn a_tampered_or_replayed_answer_is_refused() {
+    let mut o = Online::new();
+    let mut m = release("99.0.0", None);
+    m.published = 2_000_000_000;
+    o.serve(Some(&m));
+    assert_eq!(o.check()["status"], "Available");
+
+    // An older (replayed) signed manifest that says there is nothing new: refused.
+    let mut old = release(current_version(), None);
+    old.published = 1_900_000_000;
+    o.serve(Some(&old));
+    let v = o.check();
+    assert_ne!(v["status"], "UpToDate");
+    assert!(v["last_error"].as_str().unwrap().contains("older"));
+    assert_eq!(v["available"], "99.0.0", "the newer release stays known");
+
+    // A manifest whose signature doesn't match.
+    let (bytes, _) = o.keys.sign(&m);
+    *o.answer.lock().unwrap() = Some((bytes, Keys::new().sign(&m).1));
+    let v = o.check();
+    assert_eq!(v["status"], "Available", "the earlier verified release, not the forged answer");
+    assert!(!v["last_error"].is_null());
+}
+
+#[test]
+fn a_found_update_is_remembered_and_verified_again_at_the_next_start() {
+    let mut o = Online::new();
+    o.serve(Some(&release("99.0.0", None)));
+    o.check();
+    let memo = o.h.app.preferences.update.clone();
+    // The next start, offline: the update is still known, from the remembered signed manifest.
+    let mut h = crate::scenario::Harness::new();
+    h.app.updater.endpoint = Some(Some(endpoint(&o.keys)));
+    h.app.preferences.update = memo.clone();
+    h.app.updater.started = false;
+    h.frames(2);
+    assert_eq!(h.call("ui.update", json!({}))["result"].clone()["available"], "99.0.0");
+    // With another key compiled in, the remembered manifest doesn't verify: forgotten.
+    let mut h = crate::scenario::Harness::new();
+    h.app.updater.endpoint = Some(Some(endpoint(&Keys::new())));
+    h.app.preferences.update = memo;
+    h.app.updater.started = false;
+    h.frames(2);
+    assert!(h.call("ui.update", json!({}))["result"].clone()["available"].is_null());
+}
+
+#[test]
+fn the_status_and_panel_read_in_portuguese_and_russian() {
+    for (lang, up_to_date, title) in [("pt-BR", "Você está atualizado.", "Atualizações"), ("ru", "У вас последняя версия.", "Обновления")]
+    {
+        let mut o = Online::new();
+        o.h.call("ui.prefs", json!({"language": lang}));
+        o.serve(Some(&release(current_version(), None)));
+        assert_eq!(o.check()["status"], "UpToDate");
+        o.h.call("ui.update", json!({"action": "open"}));
+        o.h.frames(2);
+        // Drawn in the user's language (the control channel itself answers outside a frame).
+        assert!(o.h.widget(title).is_some(), "{lang}: the panel's title");
+        assert!(o.h.widget(up_to_date).is_some(), "{lang}: the status");
+        o.h.call("ui.prefs", json!({"language": "en"}));
+    }
+}
+
+// ---- staging -------------------------------------------------------------------------------------
+
+#[test]
+fn install_kinds_are_told_apart() {
+    let yes = |_: &Path| true;
+    let no = |_: &Path| false;
+    let win = stage::detect(Path::new("C:/Users/me/Nuclear/nuclear.exe"), "windows", &yes);
+    assert_eq!(win.kind, stage::InstallKind::User, "a portable folder");
+    assert_eq!(win.program, "nuclear.exe");
+    assert_eq!(stage::detect(Path::new("C:/Program Files/Nuclear/nuclear.exe"), "windows", &no).kind, stage::InstallKind::Elevated);
+    let mac = stage::detect(Path::new("/Applications/Nuclear.app/Contents/MacOS/nuclear"), "macos", &yes);
+    assert_eq!((mac.root.as_path(), mac.program.as_str()), (Path::new("/Applications"), "Nuclear.app/Contents/MacOS/nuclear"));
+    assert!(matches!(
+        stage::detect(Path::new("/Applications/Nuclear.app/Contents/MacOS/nuclear"), "macos", &no).kind,
+        stage::InstallKind::Unsupported(_)
+    ));
+    assert!(matches!(stage::detect(Path::new("/usr/bin/nuclear"), "linux", &yes).kind, stage::InstallKind::Unsupported(_)));
+    assert_eq!(stage::detect(Path::new("/home/me/nuclear/nuclear"), "linux", &yes).kind, stage::InstallKind::User);
+}
+
+/// A package served at the endpoint, and the release that lists it.
+fn served_package(server: &Server, keys: &Keys, version: &str, files: &[(&str, &[u8], bool)], dir: &Path) -> manifest::Manifest {
+    let zip = dir.join(format!("pkg-{version}.zip"));
+    zip_of(&zip, files);
+    let package = package_for(&zip, version);
+    server.put(&endpoint(keys).package_url(&package), std::fs::read(&zip).unwrap());
+    release(version, Some(package))
+}
+
+#[test]
+fn a_verified_package_is_staged_beside_the_installation_without_touching_it() {
+    let dir = Scratch::new("stage");
+    let (root, updates) = (dir.0.join("app"), dir.0.join("updates"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nuclear"), "old").unwrap();
+    let (server, keys) = (Server::default(), Keys::new());
+    let m = served_package(&server, &keys, "99.0.0", &[("nuclear", b"new", true), ("licences/LICENSE", b"MIT", false)], &dir.0);
+    let progress = stage::Progress::default();
+    let staged = stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &progress).unwrap();
+    assert_eq!(staged.version, "99.0.0");
+    assert_eq!(staged.payload, root.join(stage::WORK_DIR).join("incoming-99.0.0"));
+    let mut entries = staged.entries.clone();
+    entries.sort();
+    assert_eq!(entries, vec!["licences".to_string(), "nuclear".to_string()]);
+    assert_eq!(std::fs::read_to_string(staged.payload.join("nuclear")).unwrap(), "new");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(std::fs::metadata(staged.payload.join("nuclear")).unwrap().permissions().mode() & 0o111 != 0, "the program stays executable");
+    }
+    assert_eq!(std::fs::read_to_string(root.join("nuclear")).unwrap(), "old", "the installation is untouched");
+}
+
+#[test]
+fn a_corrupt_package_is_rejected_and_removed() {
+    let dir = Scratch::new("corrupt");
+    let (root, updates) = (dir.0.join("app"), dir.0.join("updates"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nuclear"), "old").unwrap();
+    let (server, keys) = (Server::default(), Keys::new());
+    let m = served_package(&server, &keys, "99.0.0", &[("nuclear", b"new", true)], &dir.0);
+    let url = endpoint(&keys).package_url(&m.packages[0]);
+    // The same size, one byte changed on the server (or on the way).
+    let mut bytes = server.files.lock().unwrap()[&url].clone();
+    let last = bytes.len() - 30;
+    bytes[last] ^= 0xff;
+    server.put(&url, bytes);
+    let err =
+        stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &Default::default()).unwrap_err();
+    assert_eq!(err.key, "updater.err.verify_failed");
+    assert!(!updates.join("downloads/99.0.0/nuclear.zip.part").exists(), "the bad download is deleted");
+    assert!(!root.join(stage::WORK_DIR).join("incoming-99.0.0").exists());
+    assert_eq!(std::fs::read_to_string(root.join("nuclear")).unwrap(), "old");
+
+    // More data than the signed size: stopped.
+    let mut long = server.files.lock().unwrap()[&url].clone();
+    long.extend(vec![0u8; 100_000]);
+    server.put(&url, long);
+    let err =
+        stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &Default::default()).unwrap_err();
+    assert!(err.key == "updater.err.too_much_data" || err.key == "updater.err.verify_failed", "{err}");
+}
+
+#[test]
+fn a_package_that_escapes_its_folder_or_lacks_the_program_is_refused() {
+    let dir = Scratch::new("escape");
+    let (root, updates) = (dir.0.join("app"), dir.0.join("updates"));
+    std::fs::create_dir_all(&root).unwrap();
+    let (server, keys) = (Server::default(), Keys::new());
+    for (version, files) in [
+        ("99.0.1", vec![("nuclear", &b"x"[..], true), ("../outside.txt", &b"x"[..], false)]),
+        ("99.0.2", vec![("readme.txt", &b"x"[..], false)]),
+        ("99.0.3", vec![("nuclear", &b"x"[..], true), (".nuclear-update/journal.json", &b"{}"[..], false)]),
+    ] {
+        let m = served_package(&server, &keys, version, &files, &dir.0);
+        let err = stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &Default::default())
+            .unwrap_err();
+        assert_eq!(err.key, "updater.err.bad_package", "{version}: {err}");
+    }
+    assert!(!dir.0.join("outside.txt").exists());
+}
+
+#[test]
+fn an_interrupted_download_continues_and_the_installation_is_never_harmed() {
+    let dir = Scratch::new("resume");
+    let (root, updates) = (dir.0.join("app"), dir.0.join("updates"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nuclear"), "old").unwrap();
+    let (server, keys) = (Server::default(), Keys::new());
+    let big: Vec<u8> = (0..200_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let m = served_package(&server, &keys, "99.0.0", &[("nuclear", b"new", true), ("data.bin", &big, false)], &dir.0);
+    *server.cut_after.lock().unwrap() = Some(50_000);
+    let err =
+        stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &Default::default()).unwrap_err();
+    assert_eq!(err.key, "updater.err.interrupted");
+    assert_eq!(std::fs::read_to_string(root.join("nuclear")).unwrap(), "old");
+    let part = updates.join("downloads/99.0.0/nuclear.zip.part");
+    assert_eq!(std::fs::metadata(&part).unwrap().len(), 50_000, "the part downloaded is kept");
+    // Next time it continues from there and the result verifies.
+    let staged =
+        stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &Default::default()).unwrap();
+    assert_eq!(server.requests.lock().unwrap().last().map(|r| r.1), Some(50_000), "a range request from 50 000 bytes");
+    assert_eq!(std::fs::read(staged.payload.join("data.bin")).unwrap(), big);
+}
+
+#[test]
+fn preparing_can_be_cancelled() {
+    let dir = Scratch::new("cancel");
+    let (root, updates) = (dir.0.join("app"), dir.0.join("updates"));
+    std::fs::create_dir_all(&root).unwrap();
+    let (server, keys) = (Server::default(), Keys::new());
+    let big = vec![7u8; 300_000];
+    let m = served_package(&server, &keys, "99.0.0", &[("nuclear", &big, true)], &dir.0);
+    let progress = stage::Progress::default();
+    progress.cancel.store(true, Ordering::Relaxed);
+    let err = stage::prepare(&m, &m.packages[0], &endpoint(&keys), &server.download(), &user_install(&root), &updates, &progress).unwrap_err();
+    assert!(err.is_cancelled());
+    assert!(!root.join(stage::WORK_DIR).join("incoming-99.0.0").exists());
+}
+
+// ---- the helper: swap, health check, rollback --------------------------------------------------
+
+#[cfg(unix)]
+mod helper {
+    use super::*;
+
+    /// A program that reports a healthy start as `version` (or fails at start), and notes that it ran.
+    /// Started by the helper, it also changes the settings, as a new version may.
+    fn program(version: &str, healthy: bool, settings: &Path) -> Vec<u8> {
+        let report = if healthy { format!("printf 'ok {version}' > \"$NUCLEAR_UPDATE_HEALTH\"") } else { "exit 1".into() };
+        let settings = settings.join("app.ron");
+        format!(
+            "#!/bin/sh\nprintf '{version}\\n' >> \"$(dirname \"$0\")/ran.log\"\n[ -n \"$NUCLEAR_UPDATE_HEALTH\" ] && {{ printf 'changed by {version}' > '{}'; {report}; }}\nexit 0\n",
+            settings.display()
+        )
+        .into_bytes()
+    }
+
+    struct Fixture {
+        dir: Scratch,
+        root: PathBuf,
+        updates: PathBuf,
+        settings: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            let dir = Scratch::new("helper");
+            let (root, updates, settings) = (dir.0.join("app"), dir.0.join("updates"), dir.0.join("settings"));
+            for d in [&root, &updates, &settings] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            write_exec(&root.join("nuclear"), &program("1.0.0", true, &settings));
+            std::fs::create_dir_all(root.join("licences")).unwrap();
+            std::fs::write(root.join("licences/LICENSE"), "old licence").unwrap();
+            // Things that are not part of the package: never touched.
+            std::fs::write(root.join("my design.solidcraft"), "the user's design").unwrap();
+            std::fs::write(root.join("portable.ini"), "portable data").unwrap();
+            std::fs::write(settings.join("app.ron"), "the user's settings").unwrap();
+            Fixture { dir, root, updates, settings }
+        }
+
+        /// Stage version `to` (its program healthy or not) and run the helper as Nuclear would.
+        fn update(&self, to: &str, healthy: bool, entries: &[&str]) -> (i32, apply::State) {
+            let incoming = self.root.join(stage::WORK_DIR).join(format!("incoming-{to}"));
+            std::fs::create_dir_all(incoming.join("licences")).unwrap();
+            write_exec(&incoming.join("nuclear"), &program(to, healthy, &self.settings));
+            std::fs::write(incoming.join("licences/LICENSE"), "new licence").unwrap();
+            let plan = apply::Plan {
+                from_version: "1.0.0".into(),
+                to_version: to.into(),
+                root: self.root.clone(),
+                program: "nuclear".into(),
+                payload: incoming,
+                entries: entries.iter().map(|e| e.to_string()).collect(),
+                updates: self.updates.clone(),
+                settings: Some(self.settings.clone()),
+                settings_files: vec!["app.ron".into()],
+                args: Vec::new(),
+                health_timeout_s: 20,
+                elevated: false,
+            };
+            let path = self.updates.join("plan.json");
+            std::fs::write(&path, serde_json::to_vec(&plan).unwrap()).unwrap();
+            let code = apply::run_helper(&path);
+            (code, apply::State::load(&self.updates))
+        }
+
+        /// What ran, once `last` has (the started program is detached from the helper).
+        fn ran_until(&self, last: &str) -> String {
+            let mut s = String::new();
+            for _ in 0..500 {
+                s = std::fs::read_to_string(self.root.join("ran.log")).unwrap_or_default();
+                if s.trim_end().ends_with(last) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            s
+        }
+
+        fn assert_untouched_user_files(&self) {
+            assert_eq!(std::fs::read_to_string(self.root.join("my design.solidcraft")).unwrap(), "the user's design");
+            assert_eq!(std::fs::read_to_string(self.root.join("portable.ini")).unwrap(), "portable data");
+        }
+    }
+
+    fn write_exec(path: &Path, bytes: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_healthy_new_version_is_kept_and_the_old_one_removed() {
+        let f = Fixture::new();
+        let (code, state) = f.update("2.0.0", true, &["nuclear", "licences"]);
+        assert_eq!(code, 0, "{state:?}");
+        assert_eq!(state.last.as_ref().map(|l| l.result.as_str()), Some("installed"));
+        assert!(std::fs::read_to_string(f.root.join("nuclear")).unwrap().contains("2.0.0"));
+        assert_eq!(std::fs::read_to_string(f.root.join("licences/LICENSE")).unwrap(), "new licence");
+        assert_eq!(apply::read_journal(&f.root).unwrap().state, "committed");
+        assert!(!f.root.join(stage::WORK_DIR).join("previous").exists(), "the previous version goes once the new one started");
+        assert!(f.ran_until("2.0.0").starts_with("2.0.0"), "the new version was started");
+        f.assert_untouched_user_files();
+        assert_eq!(std::fs::read_to_string(f.settings.join("app.ron")).unwrap(), "changed by 2.0.0", "the new version's settings stay");
+        let _ = &f.dir;
+    }
+
+    #[test]
+    fn a_new_version_that_fails_to_start_is_rolled_back_with_its_settings() {
+        let f = Fixture::new();
+        let (code, state) = f.update("2.0.0", false, &["nuclear", "licences"]);
+        assert_eq!(code, 1);
+        let last = state.last.clone().unwrap();
+        assert_eq!(last.result, "rolled_back");
+        assert!(last.reason.contains("closed as it started"), "{}", last.reason);
+        assert!(std::fs::read_to_string(f.root.join("nuclear")).unwrap().contains("1.0.0"), "the previous program is back");
+        assert_eq!(std::fs::read_to_string(f.root.join("licences/LICENSE")).unwrap(), "old licence");
+        assert_eq!(std::fs::read_to_string(f.settings.join("app.ron")).unwrap(), "the user's settings", "settings as they were");
+        assert_eq!(apply::read_journal(&f.root).unwrap().state, "rolled_back");
+        let ran = f.ran_until("1.0.0");
+        assert!(ran.contains("2.0.0") && ran.trim_end().ends_with("1.0.0"), "the new one tried, then the previous one started: {ran}");
+        f.assert_untouched_user_files();
+        assert_eq!(state.attempts.get("2.0.0"), Some(&1));
+    }
+
+    #[test]
+    fn an_update_that_keeps_failing_is_not_tried_again_in_a_loop() {
+        let f = Fixture::new();
+        let mut state = apply::State::default();
+        state.attempts.insert("2.0.0".into(), apply::MAX_ATTEMPTS);
+        state.save(&f.updates);
+        let (code, state) = f.update("2.0.0", true, &["nuclear", "licences"]);
+        assert_eq!(code, 1);
+        assert_eq!(state.last.unwrap().result, "failed");
+        assert!(std::fs::read_to_string(f.root.join("nuclear")).unwrap().contains("1.0.0"), "nothing changed");
+        assert!(f.ran_until("1.0.0").starts_with("1.0.0"), "the version the user had starts again");
+    }
+
+    #[test]
+    fn an_install_failure_midway_puts_everything_back() {
+        let f = Fixture::new();
+        // The second entry isn't in the staged package: placing it fails after the first was swapped.
+        let (code, state) = f.update("2.0.0", true, &["nuclear", "missing-part"]);
+        assert_eq!(code, 1);
+        assert_eq!(state.last.unwrap().result, "failed");
+        assert!(std::fs::read_to_string(f.root.join("nuclear")).unwrap().contains("1.0.0"));
+        assert_eq!(std::fs::read_to_string(f.root.join("licences/LICENSE")).unwrap(), "old licence");
+        f.assert_untouched_user_files();
+    }
+
+    #[test]
+    fn an_interrupted_swap_is_undone_by_the_previous_version_at_its_next_start() {
+        let f = Fixture::new();
+        // A helper killed after moving the old program aside and placing the new one.
+        let work = f.root.join(stage::WORK_DIR);
+        let incoming = work.join("incoming-2.0.0");
+        std::fs::create_dir_all(work.join("previous")).unwrap();
+        std::fs::create_dir_all(&incoming).unwrap();
+        std::fs::rename(f.root.join("nuclear"), work.join("previous/nuclear")).unwrap();
+        write_exec(&f.root.join("nuclear"), &program("2.0.0", true, &f.settings));
+        let journal = apply::Journal {
+            from: "1.0.0".into(),
+            to: "2.0.0".into(),
+            state: "swapping".into(),
+            steps: vec![apply::Step { entry: "nuclear".into(), had_old: true, old_moved: true, new_placed: true }],
+            incoming,
+        };
+        std::fs::write(work.join("journal.json"), serde_json::to_vec(&journal).unwrap()).unwrap();
+        assert!(apply::recover(&f.root, &f.updates, "3.0.0").is_none(), "an unrelated version leaves it alone");
+        let line = apply::recover(&f.root, &f.updates, "1.0.0").unwrap();
+        assert!(line.contains("undone"), "{line}");
+        assert!(std::fs::read_to_string(f.root.join("nuclear")).unwrap().contains("1.0.0"));
+        assert_eq!(apply::read_journal(&f.root).unwrap().state, "rolled_back");
+    }
+
+    #[test]
+    fn a_new_version_started_without_its_helper_commits_the_update() {
+        let f = Fixture::new();
+        let work = f.root.join(stage::WORK_DIR);
+        std::fs::create_dir_all(work.join("previous")).unwrap();
+        let journal = apply::Journal {
+            from: "1.0.0".into(),
+            to: "2.0.0".into(),
+            state: "starting".into(),
+            steps: Vec::new(),
+            incoming: work.join("incoming-2.0.0"),
+        };
+        std::fs::write(work.join("journal.json"), serde_json::to_vec(&journal).unwrap()).unwrap();
+        assert!(apply::recover(&f.root, &f.updates, "2.0.0").unwrap().contains("committed"));
+        assert!(!work.join("previous").exists());
+    }
+
+    #[test]
+    fn the_helper_waits_for_every_running_instance() {
+        let f = Fixture::new();
+        let lock = apply::register_instance(&f.updates).unwrap();
+        assert_eq!(apply::other_instances(&f.updates), 0, "this process doesn't count itself");
+        // Another instance: its lock file held by another handle (as another process would).
+        let other = f.updates.join("instances/999999.lock");
+        let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&other).unwrap();
+        held.lock().unwrap();
+        assert_eq!(apply::other_instances(&f.updates), 1);
+        drop(held);
+        assert_eq!(apply::other_instances(&f.updates), 0, "a closed instance no longer counts");
+        drop(lock);
+    }
+}
+
+// ---- the session an update closes and reopens --------------------------------------------------
+
+#[test]
+fn unsaved_designs_survive_an_update_as_recovery_checkpoints_not_versions() {
+    let dir = Scratch::new("session");
+    let updates = dir.0.join("updates");
+    let mut h = crate::scenario::Harness::new();
+    crate::recovery_ui::start(&mut h.app, &dir.0.join("recovery"), std::time::Duration::from_secs(3600));
+    let saved = dir.0.join("saved.solidcraft");
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    h.app.session.doc_mut().name = "Bracket".into();
+    h.app.session.path = Some(saved.to_string_lossy().into_owned());
+    // Unsaved: no file was written, and no version.
+    assert!(h.app.session.is_dirty());
+
+    let kept = session::protect(&mut h.app, &updates, "99.0.0").unwrap();
+    assert_eq!(kept.tabs.len(), 1);
+    let tab = &kept.tabs[0];
+    assert_eq!(tab.path.as_deref(), Some(saved.to_string_lossy().as_ref()));
+    let id = tab.recovery.clone().expect("a checkpoint for the unsaved design");
+    assert!(solidcraft_engine::recovery::load(&kept.recovery_dir, &id).is_ok(), "the checkpoint opens");
+    assert!(!saved.exists(), "the design's own file isn't written by the update");
+    assert_eq!(session::describe(&kept)["unsaved"], 1);
+
+    // Another version's start doesn't take it; the new version does, once.
+    assert!(session::take(&updates, "50.0.0").is_none());
+    assert!(!updates.join("session.json").exists(), "a session for another version is dropped");
+    session::protect(&mut h.app, &updates, "99.0.0").unwrap();
+    assert!(session::pending(&updates, "99.0.0"));
+    let back = session::take(&updates, "99.0.0").unwrap();
+    assert!(session::take(&updates, "99.0.0").is_none(), "read once");
+
+    // Restored into a fresh app: the design with its changes, still unsaved, at its path.
+    let mut fresh = crate::scenario::Harness::new();
+    assert_eq!(session::restore(&mut fresh.app, &back), 1);
+    for _ in 0..400 {
+        fresh.frame();
+        if fresh.app.session.doc.name == "Bracket" && !fresh.app.file_load.busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(fresh.app.session.doc.name, "Bracket");
+    assert!(fresh.app.session.is_dirty(), "the changes come back unsaved");
+    assert_eq!(fresh.app.session.path.as_deref(), Some(saved.to_string_lossy().as_ref()));
+    assert!(!fresh.app.session.doc.features.is_empty(), "with the box");
+}
+
+#[test]
+fn without_autosave_unsaved_work_stops_the_update() {
+    let dir = Scratch::new("noautosave");
+    let mut h = crate::scenario::Harness::new();
+    h.app.autosave = None;
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    let err = session::protect(&mut h.app, &dir.0, "99.0.0").unwrap_err();
+    assert!(err.contains("autosave"), "{err}");
+    assert!(!dir.0.join("session.json").exists(), "nothing is handed over");
+}
+
+// ---- release notes ------------------------------------------------------------------------------
+
+#[test]
+fn release_notes_are_simple_markdown_without_links() {
+    let blocks = parse_markdown("## New\n- **Bold** and `code`\n- a [link](https://x.example)\n\nText");
+    assert!(matches!(&blocks[0], Block::Heading(_)));
+    let text = format!("{blocks:?}");
+    assert!(text.contains("link") && !text.contains("https://x.example"), "{text}");
 }

@@ -305,7 +305,7 @@ mod tests {
                 "titlebar:assistant",
                 "titlebar:preferences",
                 "appbar:help",
-                "titlebar:report",
+                "titlebar:update_status",
             ]
             .into_iter()
             .map(|name| crate::scenario::rect_of(name).unwrap_or_else(|| panic!("{name}")))

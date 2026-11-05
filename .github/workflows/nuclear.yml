@@ -15,6 +15,15 @@ concurrency:
   group: nuclear-${{ github.ref }}
   cancel-in-progress: true
 
+# One-click updates (docs/nuclear/updates.md): the update endpoint and the release key's public
+# half, from the repository's Actions variables (public values, not secrets). Unset, the builds
+# say "Updates aren't set up in this build" and never check. `--remap-path-prefix` keeps the
+# runner's folders out of the shipped programs.
+env:
+  NUCLEAR_UPDATE_URL: ${{ vars.NUCLEAR_UPDATE_URL }}
+  NUCLEAR_UPDATE_PUBLIC_KEY: ${{ vars.NUCLEAR_UPDATE_PUBLIC_KEY }}
+  NUCLEAR_DOCS_URL: ${{ vars.NUCLEAR_DOCS_URL }}
+
 jobs:
   windows:
     name: Windows build
@@ -25,7 +34,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build desktop app and CLI
-        run: cargo build --release -p solidcraft -p solidcraft-cli
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$env:GITHUB_WORKSPACE=nuclear --remap-path-prefix=$env:USERPROFILE\.cargo=cargo"
+          cargo build --release -p solidcraft -p solidcraft-cli
       - name: Collect the executables
         shell: pwsh
         run: |
@@ -83,7 +95,9 @@ jobs:
         with:
           key: macos-${{ matrix.target }}
       - name: Build desktop app and CLI
-        run: cargo build --release --locked -p solidcraft -p solidcraft-cli --target ${{ matrix.target }}
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=nuclear --remap-path-prefix=$HOME/.cargo=cargo"
+          cargo build --release --locked -p solidcraft -p solidcraft-cli --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: macos-bin-${{ matrix.target }}

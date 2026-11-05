@@ -111,6 +111,76 @@ pub fn close(app: &mut SolveApp) {
     }
 }
 
+/// One open tab, as an update keeps it ([`checkpoint_all`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeptTab {
+    pub name: String,
+    /// Where the design is saved, if it is.
+    pub path: Option<String>,
+    /// Its recovery entry, when it has unsaved changes: they come back from there, unsaved.
+    pub recovery: Option<String>,
+}
+
+/// Before Nuclear closes for an update: write a recovery checkpoint of every design with unsaved
+/// changes, now, and check that each one opens again. The project files themselves are not
+/// written (no Save, no new version). Fails, changing nothing the user sees, if any checkpoint
+/// can't be written or read back.
+pub(crate) fn checkpoint_all(app: &mut SolveApp) -> std::result::Result<(PathBuf, Vec<KeptTab>), String> {
+    let Some(a) = app.autosave.as_mut() else {
+        if crate::documents::any_dirty(app) {
+            return Err("autosave is off, so unsaved changes can't be kept".into());
+        }
+        let dir = recovery::default_dir().unwrap_or_default();
+        return Ok((
+            dir,
+            crate::documents::tabs_info(app)
+                .into_iter()
+                .zip(tab_paths(app))
+                .map(|((name, _), path)| KeptTab { name, path, recovery: None })
+                .collect(),
+        ));
+    };
+    let dir = a.dir.clone();
+    let mut tabs = Vec::new();
+    let count = app.docs.count();
+    let active = app.docs.active;
+    for i in 0..count {
+        let (session, slot): (&Session, &mut Option<Autosaver>) = if i == active || app.docs.slots_mut().is_empty() {
+            (&app.session, &mut a.active)
+        } else {
+            match app.docs.slots_mut().get_mut(i).and_then(Option::as_mut) {
+                Some(d) => (&d.session, &mut d.autosave),
+                None => continue,
+            }
+        };
+        let recovery = if session.is_dirty() {
+            save_slot(&dir, slot, session, true, true).map_err(|e| format!("{}: {e}", session.doc.name))?;
+            let id = slot.as_ref().map(|s| s.id.clone()).ok_or_else(|| format!("{}: no recovery entry", session.doc.name))?;
+            recovery::load(&dir, &id).map_err(|e| format!("{}: the recovery copy doesn't open: {e}", session.doc.name))?;
+            Some(id)
+        } else {
+            None
+        };
+        tabs.push(KeptTab { name: session.doc.name.clone(), path: session.path.clone(), recovery });
+    }
+    Ok((dir, tabs))
+}
+
+/// Each tab's file, in order.
+fn tab_paths(app: &mut SolveApp) -> Vec<Option<String>> {
+    let active = app.docs.active;
+    let session_path = app.session.path.clone();
+    if app.docs.slots_mut().is_empty() {
+        return vec![session_path];
+    }
+    app.docs
+        .slots_mut()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if i == active { session_path.clone() } else { s.as_ref().and_then(|d| d.session.path.clone()) })
+        .collect()
+}
+
 pub(crate) fn ago(secs: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(secs);
     let d = now.saturating_sub(secs);

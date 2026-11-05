@@ -2564,7 +2564,7 @@ fn missing_pick(error: &str) -> bool {
     awaiting_selection(error) || error.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("pick "))
 }
 
-fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: &mut egui::Ui) {
+fn error_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
     if matches!(d.kind, Kind::SketchModify(_))
         && d.previews()
         && let Err(error) = apply_commands(app, d)
@@ -2587,23 +2587,14 @@ fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: &mut 
             return;
         }
         // Other dialogs say so on OK ("select a plane first", "pick an axis"): that is what is
-        // left to pick, not a failure, so it is shown plainly, with no Create Issue (#3292, #3773).
+        // left to pick, not a failure, so it is shown plainly, not as a red error (#3292, #3773).
         let rect = if missing_pick(&error) {
             crate::ui_kit::text(ui, &shown_error(&error), crate::ui_kit::Text::Hint("missing_pick")).rect
         } else {
-            ui.vertical(|ui| {
-                crate::ui_kit::text(ui, &shown_error(&error), crate::ui_kit::Text::Report("error", true));
-                let response = crate::ui_kit::button(ui, "Create Issue…", crate::ui_kit::Button::Normal);
-                crate::scenario::publish_handle("dialog:create_issue", response.rect.center());
-                if response.clicked() {
-                    crate::issue_report::begin(app, ctx, Some(d), Some(&error));
-                }
-            })
-            .response
-            .rect
+            crate::ui_kit::text(ui, &shown_error(&error), crate::ui_kit::Text::Report("error", true)).rect
         };
         // The refusal comes last in the dialog, under the fold when the fields fill it: only its
-        // first line showed, or none, and no Create Issue (#8454). The dialog scrolls a new one
+        // first line showed, or none (#8454). The dialog scrolls a new one
         // into view once: on OK at once, a preview's once no field is being typed in (so the
         // field never moves away while it is typed in).
         let typing = ui.ctx().memory(|m| m.focused().is_some());
@@ -3076,36 +3067,32 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             d.reset_scroll = false;
             d.collapsed = collapsed;
             cancel |= closed;
-            if app.issue_report.draft.is_none() {
-                match action {
-                    crate::ui_kit::Action::Ok => {
-                        ok = true;
-                        apply_again = false;
-                    }
-                    crate::ui_kit::Action::Cancel => {
-                        if !app.esc_handled || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            cancel = true;
-                        }
-                    }
-                    crate::ui_kit::Action::Apply => {
-                        ok = true;
-                        apply_again = true;
-                    }
-                    crate::ui_kit::Action::None => {}
+            match action {
+                crate::ui_kit::Action::Ok => {
+                    ok = true;
+                    apply_again = false;
                 }
+                crate::ui_kit::Action::Cancel => {
+                    if !app.esc_handled || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
+                    }
+                }
+                crate::ui_kit::Action::Apply => {
+                    ok = true;
+                    apply_again = true;
+                }
+                crate::ui_kit::Action::None => {}
             }
         });
         app.viewport.dialog_rect = response.map(|r| r.response.rect);
         // OK and Cancel in the view's corner do what the dialog's own do (#6709).
-        if app.issue_report.draft.is_none() {
-            match corner {
-                Some(crate::ui_kit::Action::Ok) if ok_enabled => {
-                    ok = true;
-                    apply_again = false;
-                }
-                Some(crate::ui_kit::Action::Cancel) => cancel = true,
-                _ => {}
+        match corner {
+            Some(crate::ui_kit::Action::Ok) if ok_enabled => {
+                ok = true;
+                apply_again = false;
             }
+            Some(crate::ui_kit::Action::Cancel) => cancel = true,
+            _ => {}
         }
         app.viewport.corner_ok = ok_enabled;
     }
@@ -3152,11 +3139,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let enter_applies = !matches!(d.kind, Kind::Sketch | Kind::Measure { .. } | Kind::ConfirmDelete { .. })
         && !matches!(&d.kind, Kind::Motion(k) if k.wide())
         && !matches!(&d.kind, Kind::Material { editor, .. } if editor.editing());
-    let report_active = app.issue_report.draft.is_some();
-    if !preset_prompt && !report_active && enter_applies && app.applying.is_none() && (enter || canvas_enter || (enter_free && nothing_focused)) {
+    if !preset_prompt && enter_applies && app.applying.is_none() && (enter || canvas_enter || (enter_free && nothing_focused)) {
         ok = true;
     }
-    if !preset_prompt && !report_active && esc && !app.esc_handled {
+    if !preset_prompt && esc && !app.esc_handled {
         app.esc_handled = true;
         cancel = true;
     }
@@ -3801,11 +3787,6 @@ fn same_cut(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
 /// Placement used to edit a definition in the selected authoring occurrence.
 pub(crate) fn feature_frame(s: &Session, component: u64) -> solidcraft_engine::doc::Mat {
     if component == s.active_component { s.active_component_frame() } else { s.placed_document().component_transform(component) }
-}
-
-/// The feature dialog's current operation name for a reviewed issue draft.
-pub(crate) fn report_title(d: &Dialog) -> String {
-    title(&d.kind).to_string()
 }
 
 /// The commands OK runs (an edit rebuilds its feature in place); the live preview runs the same.
@@ -6539,10 +6520,10 @@ mod awaiting_selection_tests {
     }
 
     /// A long refusal sits under the fold of a dialog its fields fill, so only its first line
-    /// showed, or none, and no Create Issue (#8454). The dialog scrolls it into view once: a
-    /// refusal on OK at once, a preview's once no field is typed in.
+    /// showed, or none (#8454). The dialog scrolls it into view once: a refusal on OK at once, a
+    /// preview's once no field is typed in. No refusal offers to report an issue.
     #[test]
-    fn a_long_refusal_scrolls_into_view_with_its_issue_button() {
+    fn a_long_refusal_scrolls_into_view_without_an_issue_button() {
         let reason = "boolean Cut: the operation failed: no result; the operation failed: not supported yet: the exact fallback for \
                       where the bodies meet (faces that touch, or cross at a shallow angle) takes planar faces only, and the target \
                       has 24 curved faces (cylinder, torus) and the tool has 8 curved faces (cylinder); "
@@ -6558,9 +6539,9 @@ mod awaiting_selection_tests {
         // The scroll is animated.
         h.frames(30);
         let viewport = crate::scenario::rect_of("dialog:body:viewport").expect("the dialog's fields");
-        let issue = crate::scenario::handle_at("dialog:create_issue").expect("Create Issue");
+        assert!(crate::scenario::handle_at("dialog:create_issue").is_none(), "no Create Issue");
         let error = crate::scenario::rect_of("dialog:report:error").expect("the refusal");
-        assert!(viewport.contains(issue) && viewport.contains_rect(error), "{error:?} and Create Issue at {issue:?} in {viewport:?}");
+        assert!(viewport.contains_rect(error), "{error:?} in {viewport:?}");
         assert!(reveal_refusal(true, true, None, &reason), "a refusal on OK, while a field is typed in");
         assert!(!reveal_refusal(false, true, None, &reason), "a preview's error waits while a field is typed in");
         assert!(reveal_refusal(false, false, None, &reason), "and shows once no field is");

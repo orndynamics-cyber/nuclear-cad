@@ -1,5 +1,6 @@
 //! The Crash Reports window (Help > Crash Reports…): the reports `solidcraft_engine::crash`
-//! keeps on this computer, each with a reviewed issue draft. It opens by itself after a crash.
+//! keeps on this computer. They stay local: nothing here uploads or submits them. It opens by
+//! itself after a crash.
 
 use solidcraft_engine::crash::{self, Summary};
 
@@ -74,9 +75,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.crashes.open {
         return;
     }
-    let mut report: Option<String> = None;
     let mut delete: Option<Option<String>> = None;
-    let (closed, action) = ui_kit::Window::new(egui::Id::new("sc_crash_reports"), "bug_report", crate::i18n::tr_label("Crash Reports"))
+    let (closed, action) = ui_kit::Window::new(egui::Id::new("sc_crash_reports"), "status_error", crate::i18n::tr_label("Crash Reports"))
         .cards(2.0)
         .actions("", crate::i18n::tr("ui.close"), None)
         .show(ctx, true, |ui| {
@@ -118,9 +118,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                     ui_kit::icon_label_button(ui, crate::i18n::tr("crash.copy_path"), "copy", true, false)
                                         .clicked()
                                         .then(|| ctx.copy_text(r.path.clone()));
-                                    if ui_kit::icon_label_button(ui, crate::i18n::tr("crash.report"), "bug_report", true, false).clicked() {
-                                        report = Some(r.id.clone());
-                                    }
                                 });
                                 let mut detail = r.command.clone().unwrap_or_default();
                                 if r.replayable {
@@ -151,14 +148,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             }
         });
     app.crashes.open = !(closed || action == ui_kit::Action::Cancel);
-    if let Some(id) = report
-        && let Some(dir) = app.crashes.dir_path()
-    {
-        match crash::read(&dir, &id) {
-            Ok(v) => crate::issue_report::begin_crash(app, ctx, &v),
-            Err(e) => app.crashes.note = e,
-        }
-    }
     if let Some(which) = delete
         && let Some(dir) = app.crashes.dir_path()
     {
@@ -241,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_report_opens_a_reviewed_issue_draft_and_can_be_deleted() {
+    fn a_crash_report_stays_local_offers_no_report_and_can_be_deleted() {
         let d = folder("draft");
         let mut h = crate::scenario::Harness::new();
         h.app.crashes.folder = Some(d.clone());
@@ -251,23 +240,7 @@ mod tests {
         assert!(h.app.crashes.open, "a real crash opens the window");
         assert!(h.app.status.as_ref().is_some_and(|s| s.2), "and says so");
         h.frames(4);
-        h.step(&json!({"widget": "Report…"})).unwrap();
-        h.frames(2);
-        let draft = h.app.issue_report.draft.as_ref().expect("Report… opens the draft");
-        assert!(draft.title.starts_with("Crash: Nuclear ended without a clean exit"), "{}", draft.title);
-        for want in [
-            "while running `solid.fillet`",
-            "\"radius\": 2",
-            "solid.box",
-            "solidcraft-cli crashes replay 20261012-162341-bb60791ed6692f1d",
-            "Renderer: test",
-            "Recorded 2 time(s)",
-        ] {
-            assert!(draft.body.contains(want), "missing {want:?} in {}", draft.body);
-        }
-        assert!(!draft.body.contains(&d.to_string_lossy().into_owned()), "the draft names no local paths");
-        h.app.issue_report.draft = None;
-        h.frames(2);
+        assert!(h.widget("Report…").is_none(), "crash reports are never sent anywhere from the app");
         h.step(&json!({"widget": "Delete all"})).unwrap();
         h.frames(2);
         assert!(solidcraft_engine::crash::list(&d).is_empty());
@@ -317,7 +290,6 @@ mod tests {
             "dialog:cancel",
             "dialog:Close",
             "dialog:button::Copy folder path",
-            "dialog:button::Report…",
             "dialog:button::Copy path",
             "dialog:button::Delete",
             "dialog:button::Delete all",

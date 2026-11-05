@@ -19,6 +19,7 @@ mod skills;
 mod test;
 mod test_nextest;
 mod ui_containers;
+mod update_release;
 mod web_offline;
 mod web_offline_test;
 
@@ -72,6 +73,9 @@ commands:
   skills          check that AGENTS.md and skills/*/SKILL.md cite files, `cargo xtask` commands and skills
                   that exist, that the router table lists exactly the skills there are, and that
                   AGENTS.md and new skills stay short
+  update-release keygen|package|manifest|sign|verify|serve
+                  Nuclear's update endpoint files: release key, packages, signed manifest
+                  (docs/nuclear/updates.md)
   test [CARGO ARGS] [-- TEST ARGS]
                   build the tests with the ci profile, then run every test binary at once
                   (and the doc tests alongside); SOLIDCRAFT_TEST_JOBS=N bounds concurrent test
@@ -113,6 +117,7 @@ fn main() -> ExitCode {
         Some("fold-pending") => pending::run(&root()),
         Some("skills") => skills::run(&root()),
         Some("lists") => lists::run(&root(), rest.contains(&"--fix")),
+        Some("update-release") => update_release::run(&rest),
         Some("test") => {
             let (cargo_args, test_args) = rest.iter().position(|a| *a == "--").map_or((&rest[..], &[][..]), |i| (&rest[..i], &rest[i + 1..]));
             test::run(cargo_args, test_args, vec![test::doc_tests(cargo_args, test_args)])

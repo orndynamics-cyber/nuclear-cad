@@ -103,6 +103,11 @@ impl Documents {
         self.slots.iter().filter_map(Option::as_ref).map(|slot| &slot.session)
     }
 
+    /// Every tab in order: `None` is the active tab (its design is in the app).
+    pub(crate) fn slots_mut(&mut self) -> &mut [Option<DocSlot>] {
+        &mut self.slots
+    }
+
     /// Number of open designs (at least the active one).
     pub fn count(&self) -> usize {
         self.slots.len().max(1)
