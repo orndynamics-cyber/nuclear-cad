@@ -41,6 +41,7 @@ pub(crate) use features::profiles as feature_profiles;
 pub(crate) use features::{EdgeRefForm, axis_dir_form, edge_ref_form, sketch_key};
 pub use features::{auto_operation, extrude_reach, shown_scope};
 pub use join_pieces::{Addition, addition};
+pub use problems::list as model_problems;
 pub use sketch::dimension_roles;
 pub use sketch_import::drawing_import_command;
 pub use sketch_modify::{extend_arc_preview, extend_preview, trim_piece};
@@ -74,6 +75,7 @@ mod kernel_heal_tests;
 mod parameter_sweep;
 mod parameters;
 mod plastic;
+mod problems;
 mod render;
 mod render_ui;
 #[cfg(test)]
@@ -318,6 +320,7 @@ pub fn command_specs() -> Vec<&'static CommandSpec> {
     v.extend(browser::COMMANDS.iter());
     v.extend(delete::COMMANDS.iter());
     v.extend(edit::COMMANDS.iter());
+    v.extend(problems::COMMANDS.iter());
     v.extend(clipboard::COMMANDS.iter());
     v.extend(sketch_clipboard::COMMANDS.iter());
     v.extend(script::COMMANDS.iter());

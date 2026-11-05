@@ -4385,6 +4385,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     analysis_legend(app, &painter, overlay_rect);
     crate::frame_rate::paint(app, ui, &painter, overlay_rect);
     crate::selection_info::paint(app, ui, &painter, overlay_rect);
+    crate::problems_ui::paint_focus(app, &painter, |p| proj.to_screen(p));
+    crate::problems_ui::paint_badge(app, ui, &painter, rect);
 
     // ---- interaction ----
     // A tool's click that moved on the way (#2448) clicks where the button is let go.

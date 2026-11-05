@@ -396,8 +396,12 @@ pub(crate) fn feature_message(app: &SolveApp, id: u64) -> Option<String> {
 }
 
 /// Copy Error Message (or Copy Warning Message) in the menu of a feature that has one.
-pub(crate) fn message_button(app: &SolveApp, ui: &mut egui::Ui, id: u64) {
+pub(crate) fn message_button(app: &mut SolveApp, ui: &mut egui::Ui, id: u64) {
     let Some(text) = feature_message(app, id) else { return };
+    if crate::context_menu::button(ui, crate::i18n::tr("problems.menu"), "inspect").clicked() {
+        crate::problems_ui::open(app, Some(id));
+        ui.close();
+    }
     let failed = app.session.model.result(id).is_some_and(|r| r.error.is_some());
     let label = if failed { "Copy Error Message" } else { "Copy Warning Message" };
     if crate::context_menu::button(ui, crate::i18n::tr_label(label), "copy").clicked() {
