@@ -578,10 +578,10 @@ fn the_shared_toast_draws_old_callers_exactly_as_before() {
     }
 }
 
-/// The toast's buttons stay inside its card at narrow widths, and do nothing while an issue report
+/// The toast's buttons stay inside its card at narrow widths, and do nothing while a file picker
 /// holds CAD input.
 #[test]
-fn toast_buttons_wrap_inside_the_card_and_are_dead_behind_an_issue_report() {
+fn toast_buttons_wrap_inside_the_card_and_are_dead_behind_a_file_picker() {
     let labels = [
         ("Calibrate…", ToastKind::Primary),
         ("Swap to Hidraw (Direct Driver)", ToastKind::Secondary),
@@ -590,7 +590,7 @@ fn toast_buttons_wrap_inside_the_card_and_are_dead_behind_an_issue_report() {
     ];
     for width in [260.0_f32, 360.0, 600.0, 1000.0] {
         for blocked in [false, true] {
-            crate::issue_report::set_cad_input_blocked_for_test(blocked);
+            crate::input_shield::set_cad_input_blocked_for_test(blocked);
             let ctx = crate::fonts::test_context();
             let free = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 300.0));
             let run = |events: Vec<egui::Event>| {
@@ -626,9 +626,9 @@ fn toast_buttons_wrap_inside_the_card_and_are_dead_behind_an_issue_report() {
                     }
                 }
             }
-            crate::issue_report::set_cad_input_blocked_for_test(false);
+            crate::input_shield::set_cad_input_blocked_for_test(false);
             if blocked {
-                assert!(hits.is_empty(), "width {width}: a button worked behind a report: {hits:?}");
+                assert!(hits.is_empty(), "width {width}: a button worked behind a picker: {hits:?}");
             } else {
                 hits.sort_unstable();
                 hits.dedup();

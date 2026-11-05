@@ -233,21 +233,3 @@ fn object_properties_card_only_closes() {
     press(&mut h, "Close");
     assert!(h.app.menu.props.is_none());
 }
-
-#[test]
-fn delete_confirm_resumes_after_the_issue_draft_closes() {
-    let mut h = with_dependent_feature();
-    h.frames(3);
-    let features = h.app.session.doc.features.len();
-    h.app.issue_report.draft = Some(crate::issue_report::draft_for(&h.app, None, None));
-    // As in the report window's screenshot/layout tests, let the bounded review settle.
-    h.frames(20);
-    let [x, y] = h.widget("Close draft").unwrap();
-    assert!(scenario::rect_of("dialog:cancel").unwrap().contains(egui::pos2(x as f32, y as f32)));
-    h.step(&json!({"widget":"Close draft"})).unwrap();
-    h.frames(3);
-    assert!(h.app.issue_report.draft.is_none(), "the report can close while the confirmation is suspended");
-    assert!(h.app.menu.confirm.is_some() && h.app.session.doc.features.len() == features);
-    press(&mut h, "Cancel");
-    assert!(h.app.menu.confirm.is_none() && h.app.session.doc.features.len() == features);
-}

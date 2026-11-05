@@ -1186,8 +1186,12 @@ preference_settings! {
     middle_double_click: String = "home".into(), PAGE_NAVIGATION;
     /// Colour vision mode (#778): `off`, `protan`, `deutan` or `tritan`.
     color_vision: crate::theme::ColorVision = crate::theme::ColorVision::Off, PAGE_INTERFACE;
-    /// Check for updates at start and once a day (docs/updates.md).
+    /// Check for updates after start and then every `update_interval_hours` (docs/nuclear/updates.md).
     check_updates: bool = true, 0;
+    /// Hours between automatic update checks: 6, 24 or 168.
+    update_interval_hours: u32 = 24, 0;
+    /// The release channel updates come from: `stable` or `beta`.
+    update_channel: String = "stable".into(), 0;
     /// When the last update check ran, and the versions skipped or put off (`update::Memo`).
     update: crate::update::Memo = crate::update::Memo::default();
     /// The variant last started in each split tool family (Rectangle, Circle, Arc, Slot, Polygon, Line,
@@ -2064,12 +2068,9 @@ pub fn show_mm_bare(app: &SolveApp, v: f64) -> String {
 
 /// The window system choices (`Prefs::window_system`, #3083).
 pub const WINDOW_SYSTEMS: &[&str] = &["auto", "wayland", "x11"];
-/// winit's issue for dropping files onto a window on native Wayland, which the note links to.
-pub const WAYLAND_DROP_ISSUE: &str = "https://github.com/rust-windowing/winit/issues/1881";
-
 /// Linux: Graphics › Window system (#3083). It applies at the next start; the note under it says
 /// which one is running now, and when native Wayland is in use or chosen, that some features are
-/// limited there, linking to [`WAYLAND_DROP_ISSUE`].
+/// limited there (Nuclear links to no outside issue tracker).
 #[cfg(target_os = "linux")]
 fn window_system_row(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
@@ -2096,7 +2097,6 @@ fn window_system_row(app: &mut SolveApp, ui: &mut egui::Ui) {
     if choice == "wayland" || (choice == "auto" && app.services.window_system == Some("wayland")) {
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(app.tr("settings.window_system_wayland_limited")).size(t.font_small).color(t.warning));
-            ui.hyperlink_to(egui::RichText::new(app.tr("settings.window_system_details")).size(t.font_small), WAYLAND_DROP_ISSUE);
         });
     }
 }
@@ -6513,7 +6513,7 @@ mod tests {
 
         // Every setting Cancel would put back counts, the shortcuts and view settings included;
         // update bookkeeping (not a setting, and Cancel keeps it) does not.
-        app.preferences.update.last_check += 1.0;
+        app.preferences.update.last_attempt += 1.0;
         assert_eq!(draw(&mut app, vec![]), Some(0.0), "update bookkeeping is not a change");
         app.keymap.custom.insert("solid.extrude".into(), "Shift+E".into());
         assert_eq!(draw(&mut app, vec![]), Some(1.0), "a rebinding is a change");

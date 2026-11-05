@@ -1,0 +1,86 @@
+name: Nuclear update release
+
+# Turns the Windows and macOS builds of a Nuclear CI run into the files the update endpoint serves
+# (docs/nuclear/updates.md): packages, a manifest, its minisign signature, checked before anything
+# is published. Started by hand only. It needs, in the repository settings:
+#   variables  NUCLEAR_UPDATE_URL, NUCLEAR_UPDATE_PUBLIC_KEY   (the CI run must have been built with them)
+#   secrets    NUCLEAR_UPDATE_SIGNING_KEY, NUCLEAR_UPDATE_SIGNING_PASSWORD
+#   optional   secret NUCLEAR_UPDATE_UPLOAD (a shell command that uploads ./site, e.g. an rclone or
+#              aws s3 sync line using its own credentials secrets)
+# Without the upload secret the signed site is kept as an artifact to upload by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Nuclear CI run whose Windows and macOS artifacts to publish"
+        required: true
+      version:
+        description: "Version those builds report (SOLIDCRAFT_VERSION or the Cargo version)"
+        required: true
+      channel:
+        description: "stable or beta"
+        required: true
+        default: stable
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NUCLEAR_UPDATE_PUBLIC_KEY: ${{ vars.NUCLEAR_UPDATE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Refuse without the release configuration
+        env:
+          KEY: ${{ secrets.NUCLEAR_UPDATE_SIGNING_KEY }}
+        run: |
+          test -n "${{ vars.NUCLEAR_UPDATE_URL }}" || { echo "set the NUCLEAR_UPDATE_URL variable"; exit 1; }
+          test -n "$NUCLEAR_UPDATE_PUBLIC_KEY" || { echo "set the NUCLEAR_UPDATE_PUBLIC_KEY variable"; exit 1; }
+          test -n "$KEY" || { echo "set the NUCLEAR_UPDATE_SIGNING_KEY secret"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-windows-x64
+          path: in/windows
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuclear-macos-universal
+          path: in/macos-dl
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Package, write the manifest, sign, verify
+        env:
+          NUCLEAR_UPDATE_SIGNING_KEY: ${{ secrets.NUCLEAR_UPDATE_SIGNING_KEY }}
+          NUCLEAR_UPDATE_SIGNING_PASSWORD: ${{ secrets.NUCLEAR_UPDATE_SIGNING_PASSWORD }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          mkdir -p in/macos site
+          ditto_zip="$(ls in/macos-dl/*.zip)"
+          unzip -q "$ditto_zip" -d in/macos
+          cargo xtask update-release package --version "$VERSION" --os windows --arch x86_64 --input in/windows --site site
+          cargo xtask update-release package --version "$VERSION" --os macos --arch universal --input in/macos --site site
+          notes=""
+          [ -d "release-notes/$VERSION" ] && notes="--notes release-notes/$VERSION"
+          cargo xtask update-release manifest --version "$VERSION" --channel "$CHANNEL" --site site $notes
+          cargo xtask update-release sign --channel "$CHANNEL" --site site
+          cargo xtask update-release verify --channel "$CHANNEL" --site site --public-key "$NUCLEAR_UPDATE_PUBLIC_KEY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuclear-update-site-${{ inputs.version }}
+          path: site/
+      - name: Upload to the update endpoint
+        env:
+          UPLOAD: ${{ secrets.NUCLEAR_UPDATE_UPLOAD }}
+        run: |
+          if [ -z "$UPLOAD" ]; then echo "No NUCLEAR_UPDATE_UPLOAD secret: upload the site artifact by hand."; exit 0; fi
+          bash -c "$UPLOAD"

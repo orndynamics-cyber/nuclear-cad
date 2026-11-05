@@ -1044,38 +1044,6 @@ mod tests {
         h.step(&json!({"widget":"Cancel"})).unwrap();
     }
 
-    #[test]
-    fn issue_report_preserves_text_edit_and_owns_keyboard_input() {
-        let (mut h, _, _) = setup();
-        h.app.start("sketch.edit_text");
-        h.frames(3);
-        replace(&mut h, "dialog:Text", "Pending text");
-        let before = (h.app.session.doc.to_json(), h.app.session.undo.len());
-        h.app.help.menu = true;
-        h.frames(2);
-        h.step(&json!({"click":{"handle":"menu:report"}})).unwrap();
-        h.frames(3);
-        let token = h.app.shot_token;
-        crate::issue_report::receive(&mut h.app, token, std::sync::Arc::new(egui::ColorImage::new([2, 2], vec![egui::Color32::GREEN; 4])));
-        h.frames(3);
-        let focus = egui::Id::new("issue_report_title");
-        h.ctx.memory_mut(|memory| memory.request_focus(focus));
-        h.frames(2);
-        assert_eq!(h.ctx.memory(|memory| memory.focused()), Some(focus));
-        h.step(&json!({"text":"report-only-marker"})).unwrap();
-        h.step(&json!({"key":"Escape"})).unwrap();
-        assert_eq!(tx(&h.app).text, "Pending text");
-        assert_eq!((h.app.session.doc.to_json(), h.app.session.undo.len()), before);
-        h.step(&json!({"widget":"Close draft"})).unwrap();
-        ok(&mut h);
-        assert!(!editing(&h.app));
-        // The pending text was already on the canvas, in the dialog's one undo step.
-        assert_eq!(h.app.session.undo.len(), before.1);
-        let sid = h.app.session.active_sketch.unwrap();
-        let sk = h.app.session.doc.sketch(sid).unwrap();
-        assert!(sk.links.iter().any(|l| matches!(&l.source, LinkSource::Text { text, .. } if text == "Pending text")));
-    }
-
     /// Selects the text `link` again (an edit makes its outlines anew).
     fn select_text(h: &mut Harness, link: &str) {
         let sid = h.app.session.active_sketch.unwrap();

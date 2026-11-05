@@ -433,100 +433,30 @@ fn menu_commands(
     out
 }
 
-/// Room for the version between Report a bug and the caption buttons, at the least.
-const RIGHT_GROUP: f32 = 60.0;
+/// The width the Settings, Help and assistant buttons take left of the update status.
 const CLUSTER_BUTTONS: f32 = 108.0;
 
-/// The least room the document tabs keep when a long version takes its extra width: one tab and
-/// the + button ([`crate::documents::layout`]).
+/// The least room the document tabs keep when the version takes its width: one tab and the +
+/// button ([`crate::documents::layout`]).
 const TABS_KEPT: f32 = 124.0;
 
-/// The room right of Report a bug for the version (`version_width`, measured), or None where the
-/// bar shows none. The version sits 12 points from the caption buttons with a gap before the
-/// button, so a longer one (`v0.21.0-rc.1`) moves the button left instead of covering it. Its
-/// width over [`RIGHT_GROUP`] comes only from the document tabs' spare room: where it would leave
-/// them less than [`TABS_KEPT`], the version is hidden, as it is on a narrow bar.
-fn version_room(bar: Rect, captions: f32, tabs_start: f32, version_width: f32) -> Option<f32> {
-    if bar.width() < 640.0 {
-        return None;
-    }
-    let need = 12.0 + version_width + 8.0;
-    let room = RIGHT_GROUP.max(need);
-    // The tabs end 8 points before the cluster, with Report a bug as an icon at the least.
-    let tabs = bar.right() - captions - room - 28.0 - CLUSTER_BUTTONS - 8.0 - tabs_start;
-    (need <= RIGHT_GROUP || tabs >= TABS_KEPT).then_some(room)
-}
-
-/// The centre of Help, between Settings and Report a bug.
-fn help_x(report: Rect) -> f32 {
-    report.left() - 18.0
-}
-
-/// The Report a bug button: labelled when there is room for its text (`label_width`, measured in
-/// the current language), otherwise just the icon. `version_width` is the measured version.
-fn report_rect(bar: Rect, captions: f32, tabs_start: f32, label_width: f32, version_width: f32) -> (Rect, bool) {
-    let right = bar.right() - captions - version_room(bar, captions, tabs_start, version_width).unwrap_or(8.0);
-    // Icon, text and a margin that mirrors the icon side.
-    let full = REPORT_TEXT_X + label_width + 11.0;
-    let labeled = right - CLUSTER_BUTTONS - tabs_start >= 216.0 + full;
+/// The update status in the top-right corner (`crate::update::status_chip`): its rect, and whether
+/// it shows the installed version beside its status icon. `version_width` is the measured version.
+/// It sits 8 points from the caption buttons; where the version would leave the document tabs less
+/// than [`TABS_KEPT`] (a narrow bar), only the status icon shows, and the version moves to its
+/// tooltip.
+fn status_rect(bar: Rect, captions: f32, tabs_start: f32, version_width: f32) -> (Rect, bool) {
+    let right = bar.right() - captions - 8.0;
+    let full = crate::update::CHIP_TEXT_X + version_width + crate::update::CHIP_RIGHT_PAD;
+    let labeled = bar.width() >= 640.0 && right - full - CLUSTER_BUTTONS - 8.0 - tabs_start >= TABS_KEPT;
     let width = if labeled { full } else { 28.0 };
     (Rect::from_min_size(pos2(right - width, bar.center().y - 13.0), vec2(width, 26.0)), labeled)
 }
 
-/// The height of an application-bar pill ([`offer_pill`]), a little under the bar's 26 px buttons.
-pub(crate) const PILL_HEIGHT: f32 = 22.0;
-
-/// An application-bar pill for something on offer (Update) at the right of `span` (the bar's free
-/// space): accent-filled, with `icon` and the first of `labels` that fits (the icon alone when
-/// none does or `labeled` is false). Every label but the last also leaves `keep` points of the
-/// span free (for the document tabs). None when even the icon doesn't fit: it never covers the
-/// bar's other buttons. `handle` names it for scenarios.
-pub(crate) fn offer_pill(
-    ui: &mut egui::Ui,
-    span: Rect,
-    labeled: bool,
-    labels: &[&str],
-    keep: f32,
-    icon: &str,
-    handle: &str,
-) -> Option<(Rect, egui::Response)> {
-    let t = Tokens::get();
-    let font = FontId::proportional(t.font_label);
-    let (icon_x, text_x, right_pad) = (16.0, 29.0, 11.0);
-    let last = labels.len().saturating_sub(1);
-    let label = labels.iter().enumerate().filter(|_| labeled).find_map(|(i, text)| {
-        let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font.clone(), t.app_bar_text));
-        let width = text_x + galley.size().x + right_pad;
-        let room = if i < last { span.width() - keep } else { span.width() };
-        (width <= room).then_some((*text, width))
-    });
-    let width = label.map_or(PILL_HEIGHT + 4.0, |(_, w)| w);
-    if width > span.width() {
-        return None;
-    }
-    let rect = Rect::from_min_size(pos2(span.right() - width, span.center().y - PILL_HEIGHT / 2.0), vec2(width, PILL_HEIGHT));
-    let response = ui.interact(rect, ui.id().with(("sc_offer_pill", handle)), Sense::click());
-    let name = label.map(|(text, _)| text).or(labels.first().copied()).unwrap_or_default().to_string();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
-    crate::scenario::publish_target(handle, rect);
-    let hot = response.hovered() || response.has_focus();
-    let fill = if hot { t.app_bar_hover_button } else { t.accent };
-    let radius = PILL_HEIGHT / 2.0 * f32::from(t.radius_xl) / 10.0;
-    ui.painter().rect_filled(rect, radius, fill);
-    if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), Tokens::outset_radius(radius, 2.0), Stroke::new(1.0, t.app_bar_text), egui::StrokeKind::Outside);
-    }
-    let glyph_x = if label.is_some() { rect.left() + icon_x } else { rect.center().x };
-    let glyph = Rect::from_center_size(pos2(glyph_x, rect.center().y), vec2(16.0, 16.0));
-    icons::paint_on(ui.painter(), glyph, icon, Some(true), 1.0);
-    if let Some((text, _)) = label {
-        ui.painter().text(pos2(rect.left() + text_x, rect.center().y), Align2::LEFT_CENTER, text, font, t.app_bar_text);
-    }
-    Some((rect, response))
+/// The centre of Help, between Settings and the update status.
+fn help_x(status: Rect) -> f32 {
+    status.left() - 18.0
 }
-
-/// Where the Report a bug text starts, from the button's left edge.
-const REPORT_TEXT_X: f32 = 29.0;
 
 /// The application bar's height: the window's title bar on desktop builds.
 pub const APP_BAR_HEIGHT: f32 = 44.0;
@@ -682,50 +612,29 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let separator_x = x - step + if compact_actions { 19.0 } else { 24.0 };
         app_bar_separator(ui, r, separator_x, "documents");
         let tabs_start = separator_x + 10.0;
-        let report_text = crate::i18n::tr("ui.report_a_bug");
-        let report_font = FontId::proportional(t.font_button);
-        let label_width = ui.painter().layout_no_wrap(report_text.to_string(), report_font.clone(), t.app_bar_text).size().x;
-        // The version links to its release notes; measured here so Report a bug leaves it room.
-        let version =
-            ui.painter().layout_no_wrap(format!("v{}", crate::update::current_version()), FontId::proportional(t.font_small), t.app_bar_text);
-        let (report, report_label) = report_rect(r, captions, tabs_start, label_width, version.size().x);
-        // Assistant, Settings, Help and Report a bug form the right-hand cluster.
-        if click(ui, help_x(report), "help", app.tr("ui.help"), true) {
+        // The installed version and the update status sit in the top-right corner.
+        let version = ui.painter().layout_no_wrap(crate::update::version_label(), FontId::proportional(t.font_small), t.app_bar_text);
+        let (status, status_labeled) = status_rect(r, captions, tabs_start, version.size().x);
+        // Assistant, Settings and Help sit left of the update status.
+        if click(ui, help_x(status), "help", app.tr("ui.help"), true) {
             app.help.menu = !app.help.menu;
-            let at = help_x(report);
+            let at = help_x(status);
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("sc_help_opened"), true);
                 d.insert_temp(egui::Id::new("sc_help_anchor"), at);
             });
         }
-        // A newer release: its Update button stays before the right cluster, in the space up to
-        // the bar's own file actions on the left.
-        let controls_left = report.left() - CLUSTER_BUTTONS;
-        let span = Rect::from_min_max(pos2(x, report.top()), pos2(controls_left - 2.0, report.bottom()));
-        let update_labeled = report_label;
-        let update = crate::update::button(app, ui, span, update_labeled);
-        let tabs_end = update.map_or(controls_left, |u| u.left()) - 8.0;
+        let controls_left = status.left() - CLUSTER_BUTTONS;
+        let tabs_end = controls_left - 8.0;
         // Narrow title bars can fit only part of the tab strip. Its hit regions must not
-        // extend into the persistent report and window controls.
+        // extend into the persistent status and window controls.
         let tabs_rect = Rect::from_min_max(pos2(tabs_start.min(tabs_end), r.top()), pos2(tabs_end, r.bottom()));
         let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(tabs_rect));
         tabs_ui.set_clip_rect(tabs_rect.intersect(ui.clip_rect()));
         crate::documents::tabs(app, &mut tabs_ui, r, tabs_start, tabs_end);
-        let response = ui.interact(report, ui.id().with("sc_report_button"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), report_text));
-        crate::scenario::publish_target("titlebar:report", report);
-        ui.painter().rect_filled(report, t.radius_sm, if response.hovered() || response.has_focus() { t.app_bar_hover_button } else { t.app_bar });
-        ui.painter().rect_stroke(report, t.radius_sm, Stroke::new(1.0, t.app_bar_separator), egui::StrokeKind::Inside);
-        let icon = Rect::from_center_size(pos2(report.left() + 14.0, report.center().y), vec2(18.0, 18.0));
-        icons::paint_app_bar(ui.painter(), icon, "bug_report", 1.0);
-        if report_label {
-            ui.painter().text(pos2(report.left() + REPORT_TEXT_X, report.center().y), Align2::LEFT_CENTER, report_text, report_font, t.app_bar_text);
-        }
-        if response.on_hover_text(crate::i18n::tr_label("Report a bug — review a screenshot and open a GitHub draft")).clicked() {
-            crate::help::run(app, &ui.ctx().clone(), "report");
-        }
+        crate::update::status_chip(app, ui, status, status_labeled.then_some(version));
         // Settings sits immediately left of Help (also Ctrl+,).
-        let gear = Rect::from_center_size(pos2(report.left() - 52.0, r.center().y), vec2(32.0, 32.0));
+        let gear = Rect::from_center_size(pos2(status.left() - 52.0, r.center().y), vec2(32.0, 32.0));
         let gresp = ui.interact(gear, ui.id().with("sc_prefs_button"), Sense::click());
         if gresp.hovered() || gresp.has_focus() {
             ui.painter().rect_filled(gear.shrink(3.0), t.radius_sm, t.app_bar_hover_button);
@@ -733,7 +642,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         icons::paint_app_bar(ui.painter(), gear.shrink(7.0), "settings", 1.0);
         crate::scenario::publish_rect("titlebar:preferences", gear);
         if crate::agent_chat::app_bar_button_shown(app) {
-            assistant_button(app, ui, Rect::from_center_size(pos2(report.left() - 86.0, r.center().y), vec2(32.0, 32.0)));
+            assistant_button(app, ui, Rect::from_center_size(pos2(status.left() - 86.0, r.center().y), vec2(32.0, 32.0)));
         }
         crate::scenario::publish_handle("titlebar:preferences", gear.center());
         let prefs_tip = if cfg!(target_os = "macos") {
@@ -743,25 +652,6 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         };
         if gresp.on_hover_text(prefs_tip).clicked() {
             crate::prefs::open_at(app, 0);
-        }
-        if version_room(r, captions, tabs_start, version.size().x).is_some() {
-            let galley = version;
-            let vrect = Align2::RIGHT_CENTER.anchor_size(pos2(r.right() - 12.0 - captions, r.center().y), galley.size());
-            let vresp = ui.interact(
-                vrect.expand2(vec2(2.0, 4.0)).intersect(Rect::everything_right_of(report.right())),
-                ui.id().with("sc_version_link"),
-                Sense::click(),
-            );
-            let url = crate::update::release_notes_url(crate::update::current_version(), crate::update::release_build());
-            let vresp = vresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&url);
-            if vresp.hovered() || vresp.has_focus() {
-                ui.painter().hline(vrect.x_range(), vrect.bottom(), Stroke::new(1.0, t.app_bar_text));
-            }
-            ui.painter().galley(vrect.min, galley, t.app_bar_text);
-            crate::scenario::publish_handle("titlebar:version", vrect.center());
-            if vresp.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
         }
         if app.custom_titlebar {
             crate::titlebar::caption_buttons(app, ui, r);
@@ -810,14 +700,10 @@ pub enum FileAction {
 }
 
 impl FileAction {
-    /// Whether this action is available in the current document, picker and report state.
+    /// Whether this action is available in the current document and picker state.
     pub fn enabled(&self, app: &SolveApp) -> bool {
         let needs_design = matches!(self, Self::Save | Self::SaveAs | Self::Undo | Self::Redo | Self::ExportMesh(_) | Self::Command(_))
             || matches!(self, Self::Export(extension) if *extension != "json");
-        // An open bug report describes the designs as they are, and a window opened behind it
-        // covers it (#7188). Quit too, as behind any modal window: it would switch to a design
-        // with unsaved changes under the report, and ask about it where it can't be answered.
-        let behind_report = app.issue_report.draft.is_some();
         let available = match self {
             Self::Undo => !app.session.undo.is_empty(),
             Self::Redo => !app.session.redo.is_empty(),
@@ -825,11 +711,11 @@ impl FileAction {
             Self::AgentChat => crate::agent_chat::app_bar_button_shown(app),
             _ => true,
         };
-        !app.file_picker_busy() && !app.file_load.busy() && !behind_report && (!needs_design || design_shown(app)) && available
+        !app.file_picker_busy() && !app.file_load.busy() && (!needs_design || design_shown(app)) && available
     }
 
-    /// Whether the native menu offers this action: while a widget has keyboard focus (a report's
-    /// text field too), its Undo and Redo go to that widget instead of the design.
+    /// Whether the native menu offers this action: while a widget has keyboard focus (a text
+    /// field), its Undo and Redo go to that widget instead of the design.
     pub fn menu_enabled(&self, app: &SolveApp, keyboard_focus: bool) -> bool {
         self.enabled(app) || (matches!(self, Self::Undo | Self::Redo) && keyboard_focus && !app.file_picker_busy() && !app.file_load.busy())
     }
@@ -1885,7 +1771,12 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     // The title sits on the same line as the other buttons' labels.
                     if labels {
                         let title_y = whole.top() + 39.0 + shift;
-                        let galley = ribbon_button_galley(&painter, app.tr_label(f.label), ar.width() - 16.0, button_ink(&t, true, pressed || hot || arrow.hovered()));
+                        let galley = ribbon_button_galley(
+                            &painter,
+                            app.tr_label(f.label),
+                            ar.width() - 16.0,
+                            button_ink(&t, true, pressed || hot || arrow.hovered()),
+                        );
                         painter.galley(pos2(ar.center().x - 4.0, title_y - galley.size().y / 2.0), galley, t.text);
                         dropdown_arrow(&painter, pos2(ar.right() - 6.0, title_y + 0.5), t.text_dim);
                     } else {
@@ -2121,7 +2012,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             px += width;
             if subtle() {
                 // A hairline that fades into the ribbon: the groups stay apart without bars.
-                painter.line_segment([pos2(px, top + 18.0), pos2(px, top + group_height - 18.0)], Stroke::new(1.0, t.toolbar.lerp_to_gamma(t.border, 0.55)));
+                painter.line_segment(
+                    [pos2(px, top + 18.0), pos2(px, top + group_height - 18.0)],
+                    Stroke::new(1.0, t.toolbar.lerp_to_gamma(t.border, 0.55)),
+                );
             } else if nuclear_hud() {
                 // A clear divider between groups, as in Nuclear's reference ribbon.
                 painter.line_segment([pos2(px, top + 10.0), pos2(px, top + group_height - 8.0)], Stroke::new(1.0, t.border));
@@ -2811,7 +2705,7 @@ mod header_report_tests {
                 "appbar:help",
                 "titlebar:preferences",
                 "titlebar:assistant",
-                "titlebar:report",
+                "titlebar:update_status",
             ] {
                 assert!(crate::scenario::handle_at(name).is_some(), "native={native}: {name}");
             }
@@ -2960,57 +2854,6 @@ mod header_report_tests {
         // Renamed since it was opened: the new name.
         h.app.run("component.rename", json!({"component": 0, "name": "Plate Mk2"})).unwrap();
         assert_eq!(ask(&mut h, save_as), "Plate Mk2.sc");
-    }
-
-    #[test]
-    fn native_menu_actions_are_disabled_behind_an_open_issue_report() {
-        let mut h = crate::scenario::Harness::new();
-        h.app.home.open = false;
-        h.app.run("solid.box", json!({"length":2,"width":3,"height":4})).unwrap();
-        h.app.home.recent = vec!["elsewhere.solidcraft".into()];
-        h.app.issue_report.draft = Some(crate::issue_report::draft_for(&h.app, None, None));
-        let before = (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.docs.count(), h.app.home.recent.clone());
-        for action in [
-            FileAction::Undo,
-            FileAction::New,
-            FileAction::Open,
-            FileAction::OpenRecent("elsewhere.solidcraft".into()),
-            FileAction::ClearRecent,
-            FileAction::Command("file.insert_step"),
-            FileAction::Save,
-            FileAction::SaveAs,
-            FileAction::SaveJson,
-            FileAction::ExportMesh("stl"),
-            FileAction::Export("step"),
-            FileAction::Export("json"),
-            FileAction::Command("document.metadata"),
-            FileAction::Settings,
-            FileAction::Shortcuts,
-            FileAction::AgentChat,
-        ] {
-            assert!(!action.enabled(&h.app), "{action:?} behind the report");
-            action.run(&mut h.app);
-        }
-        assert_eq!(before, (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.docs.count(), h.app.home.recent.clone()));
-        assert!(h.app.dialog.is_none() && h.app.file_picker.is_none() && !h.app.prefs_window.open && !h.app.keymap.open && !h.app.agent_chat.open);
-        // A focused report field still gets the menu's Undo and Redo.
-        assert!(FileAction::Undo.menu_enabled(&h.app, true) && !FileAction::Undo.menu_enabled(&h.app, false));
-        assert!(!FileAction::Save.menu_enabled(&h.app, true));
-        // Quit waits as behind any modal window: it would switch to a design with unsaved changes
-        // under the report.
-        assert!(!FileAction::Quit.enabled(&h.app));
-        FileAction::Quit.run(&mut h.app);
-        assert!(h.app.docs.quitting.is_none() && h.app.docs.closing.is_none());
-        // Help's windows wait too; Report an Issue… shows the report.
-        for item in ["about", "shortcuts", "messages", "crashes", "connect"] {
-            assert!(!crate::help::available(&h.app, item), "{item}");
-            crate::help::run(&mut h.app, &h.ctx, item);
-        }
-        assert!(!h.app.help.about && !h.app.keymap.open && !h.app.messages.open && h.app.help.connect.is_none());
-        assert!(crate::help::available(&h.app, "report") && crate::help::available(&h.app, "docs"));
-        h.app.issue_report.draft = None;
-        assert!(FileAction::Undo.enabled(&h.app) && FileAction::Settings.enabled(&h.app) && FileAction::Quit.enabled(&h.app));
-        assert!(crate::help::available(&h.app, "shortcuts"));
     }
 
     #[test]
@@ -3257,12 +3100,6 @@ mod header_report_tests {
         assert_eq!((collapsed[0].fit, collapsed[0].shown), (Fit::Collapsed, 1));
     }
 
-    fn captured_frame(h: &mut crate::scenario::Harness) {
-        let token = h.app.shot_token;
-        crate::issue_report::receive(&mut h.app, token, std::sync::Arc::new(egui::ColorImage::new([2, 2], vec![Color32::GREEN; 4])));
-        h.frames(3);
-    }
-
     #[test]
     fn panel_accents_share_the_tab_mapping_but_constraints_keep_their_role() {
         for dark in [false, true] {
@@ -3277,27 +3114,26 @@ mod header_report_tests {
     }
 
     #[test]
-    fn header_report_reserves_controls_at_normal_and_double_scale_widths() {
-        for physical_width in [900.0, 1400.0] {
-            for scale in [1.0, 2.0] {
+    fn update_status_reserves_controls_at_normal_and_double_scale_widths() {
+        for physical_width in [900.0, 1400.0, 2560.0] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
                 let width = physical_width / scale;
                 let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, APP_BAR_HEIGHT));
                 for captions in [0.0, crate::titlebar::WIDTH] {
-                    // The English label, and a longer one (Russian is about 125 px).
-                    for label_width in [80.0, 125.0] {
-                        let (report, labeled) = report_rect(bar, captions, 354.0, label_width, 40.0);
-                        assert!(bar.contains_rect(report));
-                        let prefs = Rect::from_center_size(pos2(report.left() - 52.0, APP_BAR_HEIGHT / 2.0), vec2(32.0, 32.0));
-                        let help = Rect::from_center_size(pos2(help_x(report), APP_BAR_HEIGHT / 2.0), vec2(32.0, 32.0));
-                        assert!(!report.intersects(prefs) && !report.intersects(help) && !help.intersects(prefs));
-                        assert!(prefs.right() < help.left() && help.right() < report.left());
-                        let full = REPORT_TEXT_X + label_width + 11.0;
-                        assert_eq!(
-                            labeled,
-                            width - captions - version_room(bar, captions, 354.0, 40.0).unwrap_or(8.0) - CLUSTER_BUTTONS - 354.0 >= 216.0 + full
-                        );
+                    // A release's version and a prerelease's longer one.
+                    for version_width in [40.0, 80.0] {
+                        let (status, labeled) = status_rect(bar, captions, 354.0, version_width);
+                        assert!(bar.contains_rect(status), "{width} {captions} {version_width}");
+                        assert_eq!(status.right(), bar.right() - captions - 8.0, "the corner keeps its margin");
+                        let prefs = Rect::from_center_size(pos2(status.left() - 52.0, APP_BAR_HEIGHT / 2.0), vec2(32.0, 32.0));
+                        let help = Rect::from_center_size(pos2(help_x(status), APP_BAR_HEIGHT / 2.0), vec2(32.0, 32.0));
+                        assert!(!status.intersects(prefs) && !status.intersects(help) && !help.intersects(prefs));
+                        assert!(prefs.right() < help.left() && help.right() < status.left());
                         if labeled {
-                            assert!(REPORT_TEXT_X + label_width < report.width(), "{label_width}: the text overruns its button");
+                            assert!(crate::update::CHIP_TEXT_X + version_width < status.width(), "the version overruns its chip");
+                            assert!(status.left() - CLUSTER_BUTTONS - 8.0 - 354.0 >= TABS_KEPT, "the tabs keep their room");
+                        } else {
+                            assert_eq!(status.width(), 28.0, "a narrow bar shows the status icon alone");
                         }
                     }
                 }
@@ -3318,7 +3154,8 @@ mod header_report_tests {
             assert!(crate::scenario::handle_at(gone).is_none(), "{gone} is no longer in the title bar");
         }
         let at = |name: &str| crate::scenario::handle_at(name).unwrap_or_else(|| panic!("{name}")).x;
-        let [report, _] = h.widget("Report a bug").unwrap();
+        assert!(h.widget("Report a bug").is_none(), "no bug-report button");
+        let status = crate::scenario::rect_of("titlebar:update_status").expect("the update status is drawn");
         let file = h.widget("File").expect("the File menu has a label");
         assert_eq!(file[0] as f32, at("appbar:file"));
         assert_eq!(APP_BAR_HEIGHT, 44.0);
@@ -3340,7 +3177,8 @@ mod header_report_tests {
             assert_eq!(rect(name).size(), vec2(32.0, 32.0));
             assert!(rect(name).top() >= 0.0 && rect(name).bottom() <= APP_BAR_HEIGHT);
         }
-        assert!(at("titlebar:preferences") < at("appbar:help") && (at("appbar:help") as f64) < report);
+        assert!(at("titlebar:preferences") < at("appbar:help") && at("appbar:help") < status.left());
+        assert!(crate::scenario::handle_at("titlebar:version").is_some(), "the version shows in the corner");
         assert!(at("appbar:home") < at("appbar:file"));
         assert!(h.widget("Start page").is_some(), "the house button has an accessible name");
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
@@ -3352,151 +3190,6 @@ mod header_report_tests {
         h.call("ui.prefs", json!({"theme": if dark { "light" } else { "dark" }}));
         h.frames(2);
         assert_ne!(h.app.ui.dark, dark, "the theme is a preference");
-    }
-
-    #[test]
-    fn header_report_button_widens_for_a_longer_translation() {
-        let width_in = |language: &str| {
-            let mut h = crate::scenario::Harness::new();
-            h.app.home.open = false;
-            h.app.custom_titlebar = true;
-            h.app.preferences.language = language.into();
-            h.call("ui.resize", json!({"width":1400.0,"height":720}));
-            h.frames(3);
-            let center = crate::scenario::handle_at("titlebar:report").expect("the report button is drawn");
-            let t = Tokens::get();
-            let version = format!("v{}", crate::update::current_version());
-            let version = h.ctx.fonts_mut(|f| f.layout_no_wrap(version, FontId::proportional(t.font_small), t.app_bar_text).size().x);
-            // The button's right edge is fixed; its width is twice the distance to its centre.
-            let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, APP_BAR_HEIGHT));
-            let room = version_room(bar, crate::titlebar::WIDTH, 354.0, version).unwrap_or(8.0);
-            2.0 * (1400.0 - crate::titlebar::WIDTH - room - center.x)
-        };
-        let (en, ru) = (width_in("en"), width_in("ru"));
-        assert!((en - 114.34375).abs() < 0.05, "Plex Sans report button width: {en}");
-        // "Сообщить об ошибке" needs more than the English button's 114 px.
-        assert!(ru > en + 10.0, "{ru}");
-    }
-
-    #[test]
-    fn the_version_link_never_covers_the_report_button() {
-        for width in [700.0, 900.0, 1400.0] {
-            let mut h = crate::scenario::Harness::new();
-            h.app.home.open = false;
-            h.app.custom_titlebar = true;
-            h.call("ui.resize", json!({"width":width,"height":720}));
-            h.frames(3);
-            // A long version (a release candidate's) gives way to the document tabs on a narrow bar.
-            let Some(version) = crate::scenario::handle_at("titlebar:version") else {
-                assert!(width < 900.0, "the version is drawn as a link at {width}");
-                continue;
-            };
-            let report = crate::scenario::handle_at("titlebar:report").expect("the report button is drawn");
-            // Its click area starts where the report button ends, so a click on that button reaches the report.
-            assert!(version.x > report.x, "width {width}");
-        }
-    }
-
-    /// A release candidate's version is wider than a release's: the button moves left for it
-    /// instead of lying under it, and where that would crowd out the document tabs the version is
-    /// hidden, as on a narrow bar (#5621).
-    #[test]
-    fn a_longer_version_moves_the_report_button_instead_of_covering_it() {
-        let h = crate::scenario::Harness::new();
-        let t = Tokens::get();
-        let measure = |text: &str| h.ctx.fonts_mut(|f| f.layout_no_wrap(text.into(), FontId::proportional(t.font_small), t.app_bar_text).size().x);
-        let (release, candidate) = (measure("v0.25.1"), measure("v0.21.0-rc.1"));
-        assert!(candidate > release + 15.0, "{release} {candidate}");
-        for width in [700.0, 900.0, 1400.0] {
-            let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, APP_BAR_HEIGHT));
-            for captions in [0.0, crate::titlebar::WIDTH] {
-                // A release keeps the button where it always was.
-                assert_eq!(version_room(bar, captions, 354.0, release), Some(RIGHT_GROUP), "{width} {captions}");
-                for (k, version_width) in [release, candidate, 2.0 * candidate].into_iter().enumerate() {
-                    let (report, _) = report_rect(bar, captions, 354.0, 80.0, version_width);
-                    let shown = version_room(bar, captions, 354.0, version_width).is_some();
-                    if shown {
-                        let version_left = bar.right() - 12.0 - captions - version_width;
-                        assert!(report.right() + 8.0 <= version_left + 0.01, "{width} {captions} {version_width}: {report:?}");
-                    } else {
-                        assert_eq!(report.right(), bar.right() - captions - 8.0, "{width} {captions} {version_width}: the narrow bar's margin");
-                    }
-                    if k == 1 {
-                        assert_eq!(shown, width >= 900.0, "{width} {captions}: the release candidate's version");
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn header_report_actual_click_opens_capture_without_changing_healthy_design() {
-        for width in [450.0, 700.0, 900.0, 1400.0] {
-            let mut h = crate::scenario::Harness::new();
-            h.app.home.open = false;
-            h.app.custom_titlebar = true;
-            h.app.run("solid.box", json!({"length":35,"width":12,"height":4})).unwrap();
-            h.call("ui.resize", json!({"width":width,"height":720}));
-            h.frames(3);
-            let before = (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.session.revision);
-            let point = h.widget("Report a bug").expect("compact and full buttons retain an accessible name");
-            h.step(&json!({"click":point})).unwrap();
-            assert!(h.app.issue_report.draft.is_some(), "width {width}: header click must reach the report");
-            assert!(crate::issue_report::pending(&h.app));
-            assert_eq!(before, (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.session.revision));
-            captured_frame(&mut h);
-            // The report card takes a few frames to reach its full height.
-            h.frames(16);
-            let close_label = if h.widget("Close draft").is_some() { "Close draft" } else { "Close" };
-            // Existing review content scrolls vertically when the window is narrow.
-            if width < 700.0 {
-                let [x, y] = h.widget(close_label).unwrap();
-                h.call("ui.scroll", json!({"x":x,"y":y - 60.0,"delta":-1200}));
-                // Let the scroll animation finish before locating the click target.
-                h.frames(60);
-            }
-            h.step(&json!({"widget":close_label})).unwrap();
-            assert!(h.app.issue_report.draft.is_none(), "width {width}: review closes through its actual button");
-            h.step(&json!({"click":{"handle":"tab:home"}})).unwrap();
-            assert!(h.app.home.open, "width {width}: the Home tab remains reachable beside Report");
-            assert_eq!(before, (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.session.revision));
-        }
-    }
-
-    #[test]
-    fn header_report_preserves_new_dimension_draft_and_single_commit() {
-        crate::dim_view::cancel();
-        let mut h = crate::scenario::Harness::new();
-        h.app.home.open = false;
-        h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
-        h.app.run("sketch.line", json!({"points":[[0,0],[20,0]]})).unwrap();
-        h.call("ui.view", json!({"view":"top"}));
-        h.app.cam.distance = 80.0;
-        h.app.cam.target = solidcraft_engine::geom::Vec3::new(10.0, 0.0, 0.0);
-        h.settle();
-        h.step(&json!({"start":"sketch.dimension"})).unwrap();
-        for point in [[0, 0, 0], [20, 0, 0], [10, 5, 0]] {
-            h.step(&json!({"click":{"world":point}})).unwrap();
-        }
-        h.step(&json!({"text":"30 mm"})).unwrap();
-        let before = (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.session.revision);
-        h.step(&json!({"widget":"Report a bug"})).unwrap();
-        h.frames(3);
-        assert!(h.app.issue_report.draft.is_some() && crate::dim_view::editing());
-        captured_frame(&mut h);
-        h.ctx.memory_mut(|m| m.request_focus(egui::Id::new("issue_report_body")));
-        h.step(&json!({"text":"Describe this dimension problem."})).unwrap();
-        h.step(&json!({"key":"Enter"})).unwrap();
-        assert_eq!(before, (h.app.session.doc.to_json(), h.app.session.undo.len(), h.app.session.revision));
-        h.step(&json!({"widget":"Close draft"})).unwrap();
-        h.frames(2);
-        assert_eq!(h.ctx.memory(|m| m.focused()), Some(egui::Id::new("sc_dim_edit")));
-        h.step(&json!({"key":"Enter"})).unwrap();
-        assert!(!crate::dim_view::editing());
-        assert_eq!(h.app.session.undo.len(), before.1 + 1);
-        assert_eq!(h.app.session.doc.param("d1").unwrap().expr, "30 mm");
-        h.app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(h.app.session.doc.to_json(), before.0);
     }
 }
 
@@ -4367,10 +4060,10 @@ mod fill_width_tests {
                         assert!(r.right() < search.left(), "{at}: the {t} tab runs into search");
                     }
                 }
-                // The title bar keeps document tabs before Assistant, Preferences, Help and Report.
-                let report = crate::scenario::rect_of("titlebar:report").unwrap();
+                // The title bar keeps document tabs before Assistant, Preferences, Help and the update status.
+                let report = crate::scenario::rect_of("titlebar:update_status").unwrap();
                 let tabs_end = crate::scenario::handles("tab:design:").iter().map(|(_, p)| p.x).fold(0.0, f32::max);
-                assert!(tabs_end < report.left(), "{at}: the document tabs run into Report a bug");
+                assert!(tabs_end < report.left(), "{at}: the document tabs run into the update status");
                 let assistant = crate::scenario::rect_of("titlebar:assistant").unwrap();
                 let help = crate::scenario::rect_of("appbar:help").unwrap();
                 let prefs = crate::scenario::rect_of("titlebar:preferences").unwrap();

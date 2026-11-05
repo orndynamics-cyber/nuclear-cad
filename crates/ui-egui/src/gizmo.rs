@@ -250,11 +250,6 @@ fn snap(v: f64, step: f64, free: bool) -> f64 {
     if free || step <= 0.0 { v } else { crate::manipulator_step::snap(v, step) }
 }
 
-/// Discard a suspended pointer gesture without reporting a final model change.
-pub(crate) fn cancel(ctx: &egui::Context, id: egui::Id) {
-    ctx.data_mut(|d| d.remove::<State>(id));
-}
-
 /// Hit-test before registering the dynamic egui drag widget or changing the camera.
 pub(crate) fn contains_pointer(proj: &Proj, t: &Triad, p: Pos2) -> bool {
     mm_per_px(proj, t.center).and_then(|scale| shapes(proj, t, scale * LEN_PX)).is_some_and(|sh| hit(&sh, p).is_some())

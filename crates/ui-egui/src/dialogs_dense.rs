@@ -145,7 +145,7 @@ fn choose_fillet_type(extra: &mut serde_json::Map<String, Value>, index: usize, 
     }
 }
 
-pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: &mut egui::Ui) -> bool {
+pub(super) fn rows(app: &mut SolveApp, _ctx: &egui::Context, d: &mut Dialog, ui: &mut egui::Ui) -> bool {
     let t = Tokens::get();
     let mut enter = false;
     if matches!(d.kind, Kind::Appearance(_)) {
@@ -543,7 +543,7 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
         }
         _ => enter |= additional_rows(app, d, ui),
     }
-    error_rows(app, ctx, d, ui);
+    error_rows(app, d, ui);
     enter
 }
 

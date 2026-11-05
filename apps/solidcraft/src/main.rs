@@ -99,6 +99,9 @@ struct App {
     nav_bridge: nav_bridge::NavBridge,
     /// Where the next file dialog opens: it follows the open design (#7756).
     dialog_folder: DialogFolder,
+    /// This instance in the update registry, held while it runs: the update helper waits for it
+    /// to close (`update::apply`).
+    _update_lock: Option<std::fs::File>,
 }
 
 impl eframe::App for App {
@@ -123,6 +126,8 @@ impl eframe::App for App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 solidcraft_engine::crash::phase(solidcraft_engine::crash::RUNNING);
+                // Started by an update: the window is up, so the update helper keeps this version.
+                solidcraft_ui_egui::update::started_healthy();
                 // A DMG install has no installer step: put solidcraft-cli on PATH, quietly.
                 #[cfg(target_os = "macos")]
                 std::thread::spawn(solidcraft_ui_egui::cli_link::install_on_launch);
@@ -472,27 +477,36 @@ fn services(cc: &eframe::CreationContext<'_>, folder: &DialogFolder) -> Services
     }
 }
 
-/// HTTPS GET for the update check (docs/updates.md): certificates from the operating system, a
-/// 15 s limit, at most 1 MB, and no headers beyond what GitHub requires (a User-Agent without
-/// the version or anything about this machine, and the API's media type).
+/// HTTPS GET for the update check (docs/nuclear/updates.md): certificates from the operating
+/// system, a 15 s limit, at most the manifest limit, and no headers beyond a fixed User-Agent
+/// (nothing about this machine, the user or their designs).
 fn http_get(url: &str) -> Result<Vec<u8>, solidcraft_ui_egui::update::FetchError> {
     use solidcraft_ui_egui::update::FetchError;
-    let mut response = http_call(url, std::time::Duration::from_secs(15))?;
-    response.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| FetchError::Failed(e.to_string()))
+    let limit = solidcraft_ui_egui::update::manifest::MAX_MANIFEST as u64;
+    let mut response = http_call(url, std::time::Duration::from_secs(15), None)?;
+    response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| FetchError::Failed(e.to_string()))
 }
 
-/// HTTPS download of an update package to `to` (docs/updates.md), reporting progress; stops when
-/// `progress` returns false. The caller verifies the file.
+/// Download of an update package to `to` (docs/nuclear/updates.md), reporting progress; stops
+/// when `progress` returns false. A partial file left by an interrupted download is continued
+/// with a range request (started again when the server can't). The caller verifies the file
+/// against the signed manifest.
 fn http_download(url: &str, to: &std::path::Path, progress: &dyn Fn(u64, Option<u64>) -> bool) -> Result<(), solidcraft_ui_egui::update::FetchError> {
     use solidcraft_ui_egui::update::FetchError;
     use std::io::{Read, Write};
     let fail = |e: String| FetchError::Failed(e);
-    let mut response = http_call(url, std::time::Duration::from_secs(30 * 60))?;
-    let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    let mut body = response.body_mut().with_config().limit(solidcraft_ui_egui::update::install::MAX_PACKAGE).reader();
-    let mut file = std::fs::File::create(to).map_err(|e| fail(format!("{}: {e}", to.display())))?;
+    let have = std::fs::metadata(to).map(|m| m.len()).unwrap_or(0);
+    let mut response = http_call(url, std::time::Duration::from_secs(30 * 60), (have > 0).then_some(have))?;
+    let resumed = response.status().as_u16() == 206;
+    let start = if resumed { have } else { 0 };
+    let length = response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let total = length.map(|l| l + start);
+    let limit = solidcraft_ui_egui::update::manifest::MAX_PACKAGE.saturating_sub(start);
+    let mut body = response.body_mut().with_config().limit(limit).reader();
+    let mut file = if resumed { std::fs::OpenOptions::new().append(true).open(to) } else { std::fs::File::create(to) }
+        .map_err(|e| fail(format!("{}: {e}", to.display())))?;
     let mut buf = vec![0u8; 1 << 16];
-    let mut done = 0u64;
+    let mut done = start;
     loop {
         let n = body.read(&mut buf).map_err(|e| fail(e.to_string()))?;
         if n == 0 {
@@ -501,6 +515,7 @@ fn http_download(url: &str, to: &std::path::Path, progress: &dyn Fn(u64, Option<
         file.write_all(buf.get(..n).unwrap_or_default()).map_err(|e| fail(format!("{}: {e}", to.display())))?;
         done += n as u64;
         if !progress(done, total) {
+            let _ = file.sync_all();
             return Err(fail("cancelled".into()));
         }
     }
@@ -591,39 +606,46 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
     }
 }
 
-/// One GET to GitHub: a 200 answer, or why not (rate limits included).
-fn http_call(url: &str, timeout: std::time::Duration) -> Result<ureq::http::Response<ureq::Body>, solidcraft_ui_egui::update::FetchError> {
+/// One GET to the update endpoint: a 200 answer (206 for a range from `from`), or why not. HTTPS
+/// only, except plain HTTP to this computer (a local staging server, docs/nuclear/updates.md);
+/// the app refuses other endpoints before asking.
+fn http_call(
+    url: &str,
+    timeout: std::time::Duration,
+    from: Option<u64>,
+) -> Result<ureq::http::Response<ureq::Body>, solidcraft_ui_egui::update::FetchError> {
     use solidcraft_ui_egui::update::FetchError;
     use std::time::Duration;
+    if !solidcraft_ui_egui::update::manifest::endpoint_allowed(url) {
+        return Err(FetchError::Failed(format!("not an allowed update address: {url}")));
+    }
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
-        .https_only(true)
+        .https_only(url.starts_with("https://"))
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .timeout_connect(Some(Duration::from_secs(5)))
-        .user_agent("Nuclear-update-check")
+        .user_agent("Nuclear-update")
+        // Redirects only within the same scheme: an HTTPS check never falls back to HTTP.
         .max_redirects(3)
         .build()
         .into();
-    let response = agent
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .call()
-        .map_err(|e| FetchError::Failed(e.to_string()))?;
+    let mut request = agent.get(url);
+    if let Some(from) = from {
+        request = request.header("Range", format!("bytes={from}-"));
+    }
+    let response = request.call().map_err(|e| FetchError::Failed(e.to_string()))?;
     let status = response.status().as_u16();
     let header = |k: &str| response.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
-    if status == 429 || (status == 403 && (header("x-ratelimit-remaining") == Some(0) || header("retry-after").is_some())) {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let retry_after_s = header("retry-after").or_else(|| header("x-ratelimit-reset").map(|reset| reset.saturating_sub(now))).unwrap_or(3600);
-        return Err(FetchError::RateLimited { retry_after_s });
+    if status == 429 || status == 503 {
+        return Err(FetchError::RateLimited { retry_after_s: header("retry-after").unwrap_or(3600).clamp(60, 24 * 3600) });
     }
-    if status != 200 {
-        return Err(FetchError::Failed(format!("GitHub answered HTTP {status}")));
+    if status != 200 && !(status == 206 && from.is_some()) {
+        return Err(FetchError::Failed(format!("the update server answered HTTP {status}")));
     }
     Ok(response)
 }
@@ -769,6 +791,14 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     objc2_foundation::NSProcessInfo::processInfo().setProcessName(objc2_foundation::ns_string!("Nuclear"));
     mark("main");
+    // A copy of Nuclear started to apply an update (docs/nuclear/updates.md): it swaps the files in
+    // once every instance has closed, starts the new version and rolls back if it doesn't start.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, plan] = argv.as_slice()
+        && flag == solidcraft_ui_egui::update::apply::HELPER_ARG
+    {
+        std::process::exit(solidcraft_ui_egui::update::apply::run_helper(std::path::Path::new(plan)));
+    }
     // Validate before legacy adoption, crash markers or any user preference read.
     let settings = settings_dir().map_err(|error| eframe::Error::AppCreation(error.into()))?;
     if std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").is_none() {
@@ -791,7 +821,7 @@ fn main() -> eframe::Result {
             s if s.starts_with("--max-file-size=") => max_file_size = Some(s.strip_prefix("--max-file-size=").map(str::to_string)),
             "--safe-mode" => safe_mode = true,
             "--version" | "-V" => {
-                println!("solidcraft {}", env!("CARGO_PKG_VERSION"));
+                println!("solidcraft {}", solidcraft_ui_egui::update::current_version());
                 return Ok(());
             }
             "--crash-log" => {
@@ -931,6 +961,7 @@ fn main() -> eframe::Result {
     let created = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let created_in_app = created.clone();
     let starting = settings.clone();
+    let update_settings = settings.clone();
     // A panic on the window's thread ends the app without `on_exit`; this disconnects from the
     // 3D mouse driver then too.
     #[cfg(target_os = "macos")]
@@ -1056,8 +1087,14 @@ fn main() -> eframe::Result {
             };
             // No design given: the designs open at the last quit, when the preference asks (#5542).
             // Not when driven over the control channel, whose clients expect a fresh design.
-            let files =
-                if files.is_empty() && !sample && control_port.is_none() { solidcraft_ui_egui::documents::designs_to_reopen(&app) } else { files };
+            // An update that just restarted Nuclear reopens its own session instead (below).
+            let update_lock = solidcraft_ui_egui::update::host_start(&mut app, update_settings, &argv);
+            let after_update = solidcraft_ui_egui::update::session_pending();
+            let files = if files.is_empty() && !sample && control_port.is_none() && !after_update {
+                solidcraft_ui_egui::documents::designs_to_reopen(&app)
+            } else {
+                files
+            };
             for f in &files {
                 app.open_path_async(f);
             }
@@ -1068,7 +1105,7 @@ fn main() -> eframe::Result {
             }
             // No design given: the start page (not when driven over the control channel, whose
             // clients expect the design view; `ui.home` shows it there).
-            if files.is_empty() && !sample && control_port.is_none() {
+            if files.is_empty() && !sample && control_port.is_none() && !after_update {
                 let rev = app.session.revision;
                 app.home.show(rev);
             }
@@ -1080,6 +1117,11 @@ fn main() -> eframe::Result {
                 if safe_mode {
                     app.recoverable.clear();
                 }
+            }
+            // The designs an update closed, unsaved changes included (after autosave started, so
+            // their checkpoints are not offered again).
+            if after_update && !safe_mode {
+                solidcraft_ui_egui::update::restore_session(&mut app);
             }
             // Tell the user about crashes since the last start (after the recovery offer is set up).
             solidcraft_ui_egui::crash_ui::announce(&mut app, &crashed);
@@ -1116,6 +1158,7 @@ fn main() -> eframe::Result {
                 native_menu,
                 nav_bridge,
                 dialog_folder,
+                _update_lock: update_lock,
             }))
         }),
     );
