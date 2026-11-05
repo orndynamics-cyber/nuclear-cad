@@ -10592,7 +10592,7 @@ mod tests {
                 *n.entry([p[0], p[1], p[2]]).or_default() += 1;
             }
             let mut v: Vec<_> = n.into_iter().collect();
-            v.sort_by(|a, b| b.1.cmp(&a.1));
+            v.sort_by_key(|e| std::cmp::Reverse(e.1));
             v.truncate(8);
             format!("{v:?}")
         };
