@@ -19,6 +19,7 @@ pub mod crash;
 pub mod easyprint;
 pub mod frames;
 pub mod fuzz;
+pub mod guidance;
 pub mod library;
 pub mod licences;
 pub mod occurrences;
@@ -50,6 +51,7 @@ pub use cmd::{
     Addition, CommandInfo, CommandSpec, addition, auto_operation, command_specs, dimension_roles, extrude_reach, find_command, model_problems,
     resolve_design_links, shown_scope, standard_view,
 };
+pub use cmd::{FIXED_PLANE_ONLY, PARTS_MODELED_FALLBACK, fixed_plane_only};
 pub use solidcraft_doc as doc;
 pub use solidcraft_doc::Visibility;
 pub use solidcraft_geom as geom;

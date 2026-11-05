@@ -254,6 +254,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
 /// rectangular-pattern directions, while Hole continues using its separate POINTS mask.
 pub fn candidate(d: &Dialog, session: &solidcraft_engine::Session, hit: &Hit) -> Option<Sel> {
     let active = session.active_sketch?;
+    if matches!(d.kind, Kind::SketchModify(Mod::PatternCirc { .. })) && d.active == 1 {
+        return centre_candidate(session, active, hit);
+    }
     match hit {
         Hit::SketchCurve { sketch, .. } | Hit::SketchPoint { sketch, .. } if *sketch != active => None,
         Hit::SketchCurve { id, .. } if matches!(d.kind, Kind::SketchModify(Mod::Corner { .. })) => {
@@ -267,6 +270,156 @@ pub fn candidate(d: &Dialog, session: &solidcraft_engine::Session, hit: &Hit) ->
         }
         _ => d.active_input()?.accepts(hit, Some(active), |_, _| false),
     }
+}
+
+/// What a circular pattern's Center field takes from a hit: a sketch point (the origin, an end,
+/// a circle's own centre point), a line's midpoint, or the centre of a circle, arc or ellipse
+/// clicked on its curve. A spline, a conic or a text has no centre to offer, so a click on one
+/// picks nothing rather than an invented centre. Entities of other sketches are not offered.
+pub(crate) fn centre_candidate(session: &solidcraft_engine::Session, active: u64, hit: &Hit) -> Option<Sel> {
+    match hit {
+        Hit::SketchPoint { sketch, id, .. } if *sketch == active => Some(Sel::SketchPoint { id: id.clone() }),
+        Hit::SketchMidpoint { sketch, id, .. } if *sketch == active => Some(Sel::SketchMidpoint { id: id.clone() }),
+        Hit::SketchCurve { sketch, id, .. } if *sketch == active => {
+            let state = session.world_state();
+            let sk = &state.sketch(active)?.sketch;
+            let (point, _) = curve_centre(sk, id)?;
+            Some(Sel::SketchPoint { id: sk.points.get(point)?.id.clone() })
+        }
+        _ => None,
+    }
+}
+
+/// The circular patterns of the sketch being edited, with their centre point ids.
+pub(crate) fn centred_patterns(session: &solidcraft_engine::Session) -> Vec<(u64, String, String)> {
+    use solidcraft_engine::sketch::SketchPatternKind;
+    let Some(active) = session.active_sketch else { return Vec::new() };
+    let Ok(sk) = session.doc.sketch(active) else { return Vec::new() };
+    sk.patterns
+        .iter()
+        .filter_map(|p| match &p.kind {
+            SketchPatternKind::Circular { center, .. } => Some((active, p.id.clone(), center.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a circular pattern of `before` is gone because its centre point is gone.
+pub(crate) fn lost_centre(before: &[(u64, String, String)], session: &solidcraft_engine::Session) -> bool {
+    before.iter().any(|(sketch, pattern, centre)| {
+        session.doc.sketch(*sketch).is_ok_and(|sk| !sk.patterns.iter().any(|p| p.id == *pattern) && sk.resolve_point(centre).is_none())
+    })
+}
+
+/// What kind of centre a curve has, for the Center field's hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CentreOf {
+    Circle,
+    Arc,
+    Ellipse,
+}
+
+impl CentreOf {
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            CentreOf::Circle => "Use circle center",
+            CentreOf::Arc => "Use arc center",
+            CentreOf::Ellipse => "Use ellipse center",
+        }
+    }
+}
+
+/// The centre point (index) of a circle, arc or ellipse, which the curve's own geometry
+/// defines; `None` for every other curve.
+pub(crate) fn curve_centre(sk: &solidcraft_engine::sketch::Sketch, id: &str) -> Option<(usize, CentreOf)> {
+    use solidcraft_engine::sketch::CurveKind;
+    match &sk.curves.get(sk.curve_index(id)?)?.kind {
+        CurveKind::Circle { c, .. } => Some((*c, CentreOf::Circle)),
+        CurveKind::Arc { c, .. } => Some((*c, CentreOf::Arc)),
+        CurveKind::Ellipse { c, .. } => Some((*c, CentreOf::Ellipse)),
+        _ => None,
+    }
+}
+
+/// The Center field's feedback for a circular pattern: under the cursor, the curve that offers
+/// its centre is outlined, its centre gets a marker and a short note says what a click takes
+/// ("Use circle center"); once picked, the centre keeps its marker and the circles and arcs it
+/// is the centre of stay outlined, so the source and the result are both visible.
+pub fn centre_feedback(app: &SolveApp, d: &Dialog, painter: &egui::Painter, proj: &Proj) {
+    if !matches!(d.kind, Kind::SketchModify(Mod::PatternCirc { .. })) {
+        return;
+    }
+    let Some(active) = app.session.active_sketch else { return };
+    let state = app.session.world_state();
+    let Some(ss) = state.sketch(active) else { return };
+    let (sk, plane) = (&ss.sketch, ss.plane);
+    let t = crate::theme::Tokens::get();
+    let screen = |p: Vec2| proj.to_screen(plane.to_world(p));
+    let outline = |curve: usize, colour: egui::Color32, width: f32| {
+        let pts: Vec<Pos2> = sk.polyline(curve).into_iter().filter_map(screen).collect();
+        if pts.len() >= 2 {
+            painter.add(egui::Shape::line(pts, egui::Stroke::new(width, colour)));
+        }
+    };
+    let marker = |at: Pos2, colour: egui::Color32| {
+        painter.circle_stroke(at, 7.0, egui::Stroke::new(2.0, colour));
+        painter.line_segment([at - egui::vec2(11.0, 0.0), at + egui::vec2(11.0, 0.0)], egui::Stroke::new(1.5, colour));
+        painter.line_segment([at - egui::vec2(0.0, 11.0), at + egui::vec2(0.0, 11.0)], egui::Stroke::new(1.5, colour));
+    };
+    // Picked: the centre and every circle or arc it is the centre of.
+    let picked = d.inputs.get(1).and_then(|i| i.items.first());
+    let picked_at = match picked {
+        Some(Sel::SketchPoint { id }) => point_id(&app.session, &Sel::SketchPoint { id: id.clone() }).and_then(|id| sk.resolve_point(id)).map(|i| {
+            for (k, c) in sk.curves.iter().enumerate() {
+                if curve_centre(sk, &c.id).is_some_and(|(p, _)| p == i) {
+                    outline(k, t.sel_edge, 2.5);
+                }
+            }
+            sk.point(i)
+        }),
+        Some(Sel::SketchMidpoint { id }) => sk.curve_index(id).and_then(|l| {
+            outline(l, t.sel_edge, 2.5);
+            match sk.shape(l) {
+                Some(solidcraft_engine::sketch::Shape::Line { a, b }) => Some(Some((a + b) * 0.5)),
+                _ => None,
+            }
+        }),
+        Some(Sel::Vertex { point, .. }) => Some(Some(plane.to_local(*point))),
+        _ => None,
+    }
+    .flatten();
+    if let Some(at) = picked_at.and_then(screen) {
+        marker(at, t.sel_edge);
+    }
+    // Hovered while the Center field takes picks.
+    if d.active != 1 {
+        return;
+    }
+    let Some(hit) = app.viewport.hover.as_ref() else { return };
+    let (centre, hint) = match hit {
+        Hit::SketchCurve { sketch, id, .. } if *sketch == active => {
+            let Some((c, of)) = curve_centre(sk, id) else { return };
+            if let Some(k) = sk.curve_index(id) {
+                outline(k, t.accent, 3.0);
+            }
+            (sk.point(c), of.hint())
+        }
+        Hit::SketchPoint { sketch, id, .. } if *sketch == active => {
+            let hint = if id == "origin" { "Use sketch origin" } else { "Use this point" };
+            (sk.resolve_point(id).and_then(|i| sk.point(i)), hint)
+        }
+        Hit::SketchMidpoint { sketch, at, .. } if *sketch == active => (Some(*at), "Use midpoint"),
+        _ => return,
+    };
+    let Some(at) = centre.and_then(screen) else { return };
+    marker(at, t.accent);
+    let note = crate::i18n::tr_label(hint);
+    let pointer = app.viewport.mouse.unwrap_or(at);
+    let galley = painter.layout_no_wrap(note.to_string(), egui::FontId::proportional(12.0), t.text);
+    let rect = egui::Rect::from_min_size(pointer + egui::vec2(16.0, 14.0), galley.size() + egui::vec2(12.0, 6.0));
+    painter.rect_filled(rect, t.radius_sm, t.panel);
+    painter.rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, t.text);
 }
 
 /// Reopen the same pattern window with its stored parameters. OK reaches the same engine
@@ -891,6 +1044,7 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
                     let p = plane.to_local(*point);
                     json!([p.x, p.y])
                 }
+                Some(Sel::SketchMidpoint { id }) => json!({"midpoint": id}),
                 _ => json!(picked_point(&app.session, inputs, 1).ok_or("Select the centre the pattern turns around first")?),
             };
             let n = whole(app, "Quantity", count)?;

@@ -83,6 +83,9 @@ fn unsupported_face_has_explicit_fixed_alternative_and_no_live_projection() {
     let before = s.doc.to_json();
     let error = s.execute("sketch.create", &json!({"plane":pick})).unwrap_err();
     assert!(error.to_string().contains("fixed"), "{error}");
+    // The window offers Use Fixed Plane on exactly this error, and on no other.
+    assert!(crate::fixed_plane_only(&error.to_string()), "{error}");
+    assert!(!crate::fixed_plane_only("no face at that point"));
     assert_eq!(s.doc.to_json(), before);
     pick["fixed"] = json!(true);
     let id = run(&mut s, "sketch.create", json!({"plane":pick}))["sketch"].as_u64().unwrap();

@@ -41,8 +41,10 @@ pub(crate) use features::profiles as feature_profiles;
 pub(crate) use features::{EdgeRefForm, axis_dir_form, edge_ref_form, sketch_key};
 pub use features::{auto_operation, extrude_reach, shown_scope};
 pub use join_pieces::{Addition, addition};
+pub use parts::MODELED_FALLBACK as PARTS_MODELED_FALLBACK;
 pub use problems::list as model_problems;
 pub use sketch::dimension_roles;
+pub use sketch::{FIXED_PLANE_ONLY, fixed_plane_only};
 pub use sketch_import::drawing_import_command;
 pub use sketch_modify::{extend_arc_preview, extend_preview, trim_piece};
 pub use view_dxf::sketch::exportable as view_dxf_exportable;
@@ -65,6 +67,10 @@ mod mesh;
 mod metadata;
 pub(crate) mod motion;
 mod parts;
+#[path = "parts_catalog.rs"]
+mod parts_catalog;
+#[path = "parts_seat.rs"]
+mod parts_seat;
 mod point_cloud;
 mod script;
 mod section;

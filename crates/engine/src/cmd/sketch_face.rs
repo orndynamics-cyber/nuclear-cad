@@ -5,6 +5,16 @@ use serde_json::Value;
 use solidcraft_doc::{EmbossFace, PlaneRef, apply_point, apply_vector, mat_inverse, mat_mul};
 use solidcraft_geom::Plane;
 
+/// How `sketch.create` begins its refusal of a planar face that it can't keep a live attachment
+/// to, while its current plane is valid: the one case a fixed plane can take its place.
+pub const FIXED_PLANE_ONLY: &str = "this face can't keep an attachment";
+
+/// Whether a `sketch.create` error is [`FIXED_PLANE_ONLY`]: the face is planar and where it is,
+/// but a sketch on it could not follow later changes to it.
+pub fn fixed_plane_only(error: &str) -> bool {
+    error.contains(FIXED_PLANE_ONLY)
+}
+
 pub(in crate::cmd) fn is_face(p: &Value) -> bool {
     p.get("plane").and_then(|plane| plane.get("face")).is_some()
 }
@@ -196,9 +206,11 @@ fn capture_impl(s: &Session, value: &Value, cmd: &str, internal: bool) -> Result
         {
             return Err(bad(
                 cmd,
-                "this face can't keep an attachment: its history can't tell it apart from other faces (an edit reshaped it, \
-                 or more than one face could claim its name). \
-                 Pick another face, or use a fixed plane here (fixed:true), which won't follow later changes to the face",
+                format!(
+                    "{FIXED_PLANE_ONLY}: its history can't tell it apart from other faces (an edit reshaped it, \
+                     or more than one face could claim its name). \
+                     Pick another face, or use a fixed plane here (fixed:true), which won't follow later changes to the face"
+                ),
             ));
         }
         Err(error) => return Err(bad(cmd, format!("{error}; choose a supported exact face or explicitly use fixed:true"))),

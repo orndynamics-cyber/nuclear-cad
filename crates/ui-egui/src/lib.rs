@@ -169,6 +169,7 @@ mod extrude_edit_tests;
 mod extrude_preview;
 mod file_load;
 mod file_picker;
+mod fillet_guidance;
 pub(crate) mod frame_watch;
 #[cfg(test)]
 mod history_off_thread_tests;
@@ -1076,6 +1077,7 @@ impl SolveApp {
         }
         let params = if matches!(id, "render.start" | "render.preflight") { render_workspace::light::filter_request(self, params)? } else { params };
         let selected_before = self.session.selection.clone();
+        let centred = sketch_modify_ui::centred_patterns(&self.session);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string()).and_then(|reply| {
             render_workspace::apply_command(self, id, &reply)?;
             Ok(reply)
@@ -1089,6 +1091,22 @@ impl SolveApp {
         let done = self.command_completed(id, r);
         if self.session.revision != revision {
             timeline::stop_playback(self);
+            // A circular pattern whose centre reference went with this edit is reported, not
+            // silently re-centred: its copies stay where they are and Undo brings it back.
+            if done.is_ok() && !matches!(id, "edit.undo" | "edit.redo") && sketch_modify_ui::lost_centre(&centred, &self.session) {
+                self.set_status(
+                    i18n::tr("The circular pattern lost its center reference. Its copies stay where they are; Undo restores the pattern."),
+                    true,
+                );
+            }
+            // A fastener asked for with a modeled thread that came out cosmetic says so.
+            if matches!(id, "parts.insert" | "parts.fastener" | "parts.resize")
+                && done
+                    .as_ref()
+                    .is_ok_and(|v| v.get("warning").and_then(serde_json::Value::as_str) == Some(solidcraft_engine::PARTS_MODELED_FALLBACK))
+            {
+                self.set_status(i18n::tr("The modeled thread could not be built on this part, so it has a cosmetic thread (Standard detail)."), true);
+            }
         }
         // Render focus already applies its semantic selection after clearing object picks.
         // A tab switch brings in the other design's own Render selection.

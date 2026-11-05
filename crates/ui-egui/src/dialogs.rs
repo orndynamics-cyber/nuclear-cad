@@ -2623,7 +2623,7 @@ fn reveal_refusal(on_ok: bool, typing: bool, shown: Option<&str>, error: &str) -
 /// A refusal as the dialog shows it: without the engine's "invalid parameters for `id`: "
 /// prefix (the dialog already names the command), and in the interface language when the
 /// message is in the catalogs.
-fn shown_error(error: &str) -> String {
+pub(crate) fn shown_error(error: &str) -> String {
     let msg = error.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(error, |(_, msg)| msg);
     crate::i18n::tr_diagnostic(crate::i18n::tr_label(msg))
 }
@@ -3172,6 +3172,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         match app.run("sketch.create", json!({"plane":plane})) {
             Ok(_) => {
                 app.look_at_opened_sketch(before);
+                if let Sel::Face { point, .. } = sel
+                    && let Some(mut to) = app.cam_anim.as_ref().map(|a| a.to)
+                {
+                    to.target = *point;
+                    app.animate_to(to);
+                }
+                app.set_status(crate::i18n::tr("Sketch placed on a fixed plane. It will not follow future changes to that face."), false);
                 cancel = true;
                 then_start = d.then_start;
             }
@@ -3182,12 +3189,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         && !cancel
         && d.error.is_none()
         && let Some(sel) = d.inputs.first().and_then(|i| i.items.first()).cloned()
+        && !crate::sketch_attachment_ui::fixed_only_shown(&d, &sel)
     {
         match start_sketch(app, &sel) {
             Ok(()) => {
                 cancel = true;
                 then_start = d.then_start;
             }
+            // A planar face whose plane is valid but which a sketch could not follow: the window
+            // stays and offers a fixed plane beside the face's warning, and no other error.
+            Err(error) if error == crate::sketch_attachment_ui::FIXED_ONLY => crate::sketch_attachment_ui::show_fixed_only(&mut d, &sel),
             Err(error) => d.refuse(app, error),
         }
     }
@@ -3589,7 +3600,15 @@ pub fn start_sketch(app: &mut SolveApp, sel: &Sel) -> Result<(), String> {
         params["flip"] = json!(flip);
     }
     let before = app.settled_cam();
-    app.run("sketch.create", params).map_err(|error| crate::friendly_error("sketch.create", &error))?;
+    if let Err(error) = app.run("sketch.create", params) {
+        if matches!(sel, Sel::Face { .. }) && solidcraft_engine::fixed_plane_only(&error) {
+            // The window explains this one beside its controls, with Use Fixed Plane: the
+            // command's own wording (with its parameter names) is not repeated as a toast.
+            app.status = None;
+            return Err(crate::sketch_attachment_ui::FIXED_ONLY.to_string());
+        }
+        return Err(crate::friendly_error("sketch.create", &error));
+    }
     app.look_at_opened_sketch(before);
     // On a face: look at the picked point, not the plane's origin (a corner of the face),
     // which left the face filling the view off-centre like a big square.

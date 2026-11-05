@@ -369,6 +369,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         app.dialog = Some(d);
         return;
     }
+    crate::sketch_modify_ui::centre_feedback(app, &d, painter, proj);
+    if let Kind::Part(k) = &d.kind {
+        crate::dialogs_parts::draw_seat(painter, proj, k);
+    }
     if let Some((base, dir)) = anchor(app, &d)
         && let Some(bs) = proj.to_screen(base)
     {
@@ -543,11 +547,13 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
         }
         return;
     }
-    // Two sides: the second distance gets its own arrow, the other way from the first side.
+    // Two sides: the second distance gets its own arrow, the other way from the first side,
+    // and its own value box past its tip (the box never covers either arrow's head).
     if let (Kind::Extrude { direction: crate::dialogs::TWO_SIDES | crate::dialogs::TWO_SIDES_REVERSED, distance2, .. }, Some(n)) = (&mut d.kind, dir)
         && let Some(l2) = crate::length_input::eval(&app.session.doc, distance2, ValueKind::Length).ok().filter(|v| v.is_finite())
     {
-        drag_arrow(
+        let before = distance2.clone();
+        if let Some(ts) = drag_arrow(
             &app.session.doc,
             ui,
             painter,
@@ -561,7 +567,18 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
             half_height,
             0.0,
             distance2,
-        );
+        ) {
+            value_box_in(
+                ui,
+                (egui::Id::new("sc_canvas_area2"), egui::Id::new("sc_canvas_value2")),
+                "Distance 2",
+                distance2,
+                beyond_tip(bs, ts),
+                *distance2 != before,
+                false,
+                box_place(app, proj),
+            );
+        }
     }
     // A chamfer of two distances: Distance 2 gets its own arrow along the other face.
     let faces = chamfer_face_dirs(app, d, base);
@@ -693,6 +710,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     }
     // A placement marker at the base: the arrow stands above it and the base dot is the marker's.
     let clear = crate::place_gizmo::arrow_clearance(app, d);
+    let extrude = matches!(d.kind, Kind::Extrude { .. });
     let Some((label, kind, value)) = d.primary() else { return };
     let len = all_span.or_else(|| {
         if to_span.is_some() && value.trim().is_empty() {
@@ -703,6 +721,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     });
     let before = value.clone();
     let mut box_at = bs + vec2(16.0, -30.0);
+    let mut box_align = egui::Align2::LEFT_TOP;
     // Where the box hangs from: the arrow's tip, or the base when there is no arrow.
     let mut anchor = bs;
     if let (Some(n), Some(l)) = (dir, len.filter(|_| kind == ValueKind::Length)) {
@@ -741,6 +760,9 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
                 painter.circle(bs, 3.5, t.manipulator, Stroke::new(1.0, Color32::WHITE));
             }
             box_at = ts + vec2(14.0, -12.0);
+            if extrude {
+                (box_at, box_align) = beyond_tip(bs, ts);
+            }
             anchor = ts;
         }
     }
@@ -750,7 +772,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     // last word, as a box over a grip takes the press meant for it (#6608).
     let place = box_place(app, proj);
     let size = box_size(ui, egui::Id::new("sc_canvas_area"), label, note.as_deref());
-    let box_at = clear_of_dialog(rect_at(box_at, egui::Align2::LEFT_TOP, size), place).min;
+    let box_at = clear_of_dialog(rect_at(box_at, box_align, size), place).min;
     let box_at = crate::place_gizmo::yield_box(ui, anchor, box_at);
     value_box_noted(ui, label, value, box_at, focus || *value != before, note.as_deref(), BoxPlace { dialog: None, ..place });
     if *value != before
@@ -961,7 +983,50 @@ fn box_size(ui: &egui::Ui, area: egui::Id, label: &str, note: Option<&str>) -> e
 }
 
 /// How far (logical points) from an arrow's stem a press still takes the arrow.
-const ARROW_STEM_REACH: f32 = 6.0;
+const ARROW_STEM_REACH: f32 = 9.0;
+/// The side of the square around an arrow's tip that takes a press (larger than the head drawn).
+const ARROW_TIP_HIT: f32 = 28.0;
+/// Below this many screen points for its shortest stub, the arrow's axis points nearly at the
+/// camera: it is drawn and dragged up or down the screen instead (`ScreenAxis`).
+const ARROW_FORESHORTENED: f32 = 14.0;
+
+/// Where an arrow is drawn and how a pointer maps to its length. Along its axis as projected,
+/// or, when that axis points nearly at the camera (`ARROW_FORESHORTENED`), straight up the
+/// screen for a direction toward the viewer and down for one away from it, at the view's scale,
+/// so both sides of a two-sided extrude stay apart and draggable.
+#[derive(Clone, Copy)]
+enum ScreenAxis {
+    Projected,
+    Fallback { dir: egui::Vec2, px_per_unit: f64 },
+}
+
+impl ScreenAxis {
+    fn of(proj: &Proj, base: Vec3, bs: Pos2, n: Vec3, min: f64, half_height: f64) -> ScreenAxis {
+        let stub = proj.to_screen(base + n * min).map_or(0.0, |p| (p - bs).length());
+        if stub >= ARROW_FORESHORTENED {
+            return ScreenAxis::Projected;
+        }
+        let toward = n.dot(proj.cam.eye() - base) >= 0.0;
+        ScreenAxis::Fallback {
+            dir: if toward { vec2(0.0, -1.0) } else { vec2(0.0, 1.0) },
+            px_per_unit: f64::from(proj.rect.height().max(1.0)) / (2.0 * half_height.max(1e-12)),
+        }
+    }
+
+    fn tip(self, proj: &Proj, base: Vec3, bs: Pos2, n: Vec3, shown: f64) -> Option<Pos2> {
+        match self {
+            ScreenAxis::Projected => proj.to_screen(base + n * shown),
+            ScreenAxis::Fallback { dir, px_per_unit } => Some(bs + dir * (shown * px_per_unit) as f32),
+        }
+    }
+
+    fn along(self, proj: &Proj, p: Pos2, base: Vec3, bs: Pos2, n: Vec3) -> Option<f64> {
+        match self {
+            ScreenAxis::Projected => along(proj, p, base, n),
+            ScreenAxis::Fallback { dir, px_per_unit } => Some(f64::from((p - bs).dot(dir)) / px_per_unit),
+        }
+    }
+}
 
 /// The distance from `p` to the segment from `a` to `b` on screen.
 fn to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
@@ -994,14 +1059,17 @@ fn drag_arrow(
 ) -> Option<Pos2> {
     let t = Tokens::get();
     let min = f64::from(40.0 + clear_px) * 2.0 * half_height / f64::from(proj.rect.height().max(1.0));
+    let axis = ScreenAxis::of(proj, base, bs, n, min, half_height);
+    // At zero length (or any length under the stub) the arrow keeps its stub the way its sign
+    // says, so a side at zero still has a handle to drag out.
     let tip = |length: f64| {
         let shown = if length.abs() < min { min * if length < 0.0 { -1.0 } else { 1.0 } } else { length };
-        proj.to_screen(base + n * shown)
+        axis.tip(proj, base, bs, n, shown)
     };
     let mut ts = tip(l)?;
     // Where the drawn arrow starts: the base, or past the cleared marker.
     let start = |ts: Pos2| if clear_px > 0.0 && (ts - bs).length() > clear_px { bs + (ts - bs).normalized() * clear_px } else { bs };
-    let at_tip = egui::Rect::from_center_size(ts, vec2(20.0, 20.0));
+    let at_tip = egui::Rect::from_center_size(ts, vec2(ARROW_TIP_HIT, ARROW_TIP_HIT));
     // Over the stem, the arrow answers where the pointer is. A placement handle the arrow crosses
     // (the turn ring's grip) keeps the pointer: the arrow then answers nowhere.
     let hover = ui.input(|i| i.pointer.hover_pos());
@@ -1016,7 +1084,7 @@ fn drag_arrow(
     // How far along the arrow the press was short of its end: the drag keeps that gap.
     let grab = id.with("stem grab");
     if r.drag_started() {
-        let gap = on_stem.zip(r.interact_pointer_pos()).and_then(|(_, p)| along(proj, p, base, n)).map(|v| v - l);
+        let gap = on_stem.zip(r.interact_pointer_pos()).and_then(|(_, p)| axis.along(proj, p, base, bs, n)).map(|v| v - l);
         ui.data_mut(|d| {
             if let Some(g) = gap.filter(|g| g.is_finite()) {
                 d.insert_temp(grab, g);
@@ -1027,7 +1095,7 @@ fn drag_arrow(
     }
     if r.dragged()
         && let Some(p) = r.interact_pointer_pos()
-        && let Some(v) = along(proj, p, base, n)
+        && let Some(v) = axis.along(proj, p, base, bs, n)
     {
         crate::tool_modifiers::set_manipulator_dragging(true);
         let v = v - ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(0.0);
@@ -1058,10 +1126,24 @@ fn drag_arrow(
     crate::scenario::publish_handle(if id == egui::Id::new("sc_manipulator") { "arrow" } else { "arrow2" }, ts);
     let hot = r.hovered() || r.dragged();
     let col = if hot { t.accent } else { t.manipulator };
-    arrow(painter, start(ts), ts, col);
+    // An outline in the panel colour keeps the arrow readable on light and dark faces alike;
+    // hovered it thickens, dragged it also rings its tip.
+    let width = if r.dragged() {
+        3.5
+    } else if hot {
+        3.0
+    } else {
+        2.5
+    };
+    arrow_outlined(painter, start(ts), ts, col, t.panel, width);
+    if matches!(axis, ScreenAxis::Fallback { .. }) {
+        // Looking down the axis: a ring at the base says the arrow stands toward (or away
+        // from) the viewer, drawn up (or down) the screen.
+        painter.circle_stroke(bs, 6.0, Stroke::new(1.5, col));
+    }
     if hot {
-        painter.circle_stroke(ts, 8.0, Stroke::new(1.5, col));
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        painter.circle_stroke(ts, if r.dragged() { 10.0 } else { 8.0 }, Stroke::new(1.5, col));
+        ui.ctx().set_cursor_icon(if r.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     }
     Some(ts)
 }
@@ -1826,6 +1908,41 @@ fn arrow(painter: &egui::Painter, a: Pos2, b: Pos2, col: Color32) {
     painter.line_segment([a, b], Stroke::new(2.0, col));
     let head = 11.0f32.min(l * 0.6);
     painter.add(egui::Shape::convex_polygon(vec![b, b - u * head + n * head * 0.45, b - u * head - n * head * 0.45], col, Stroke::NONE));
+}
+
+/// Where a label goes for an arrow from `bs` to `ts`: past the tip along the arrow, growing
+/// away from it, so it never covers the head that takes the drag.
+fn beyond_tip(bs: Pos2, ts: Pos2) -> (Pos2, egui::Align2) {
+    let u = (ts - bs).normalized();
+    let u = if u.is_finite() { u } else { vec2(1.0, 0.0) };
+    let side = |c: f32| {
+        if c > 0.35 {
+            egui::Align::Min
+        } else if c < -0.35 {
+            egui::Align::Max
+        } else {
+            egui::Align::Center
+        }
+    };
+    (ts + u * 18.0, egui::Align2([side(u.x), side(u.y)]))
+}
+
+/// `arrow`, with an outline of `outline` around it and a stem `width` wide.
+fn arrow_outlined(painter: &egui::Painter, a: Pos2, b: Pos2, col: Color32, outline: Color32, width: f32) {
+    let v = b - a;
+    let l = v.length();
+    if l < 1.0 {
+        return;
+    }
+    let u = v / l;
+    let n = vec2(-u.y, u.x);
+    let head = 13.0f32.min(l * 0.6);
+    let neck = b - u * head;
+    painter.line_segment([a, neck], Stroke::new(width + 2.5, outline));
+    let tri = vec![b + u * 1.0, neck - u * 1.0 + n * (head * 0.5 + 1.2), neck - u * 1.0 - n * (head * 0.5 + 1.2)];
+    painter.add(egui::Shape::convex_polygon(tri, outline, Stroke::NONE));
+    painter.line_segment([a, neck], Stroke::new(width, col));
+    painter.add(egui::Shape::convex_polygon(vec![b, neck + n * head * 0.45, neck - n * head * 0.45], col, Stroke::NONE));
 }
 
 #[cfg(test)]

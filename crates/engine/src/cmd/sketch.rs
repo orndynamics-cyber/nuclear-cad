@@ -19,6 +19,7 @@ use super::sketch_store;
 pub use dimensioned::dimension_roles;
 use dimensioned::draw as draw_dimensioned;
 use drag::drag_entity;
+pub use face::{FIXED_PLANE_ONLY, fixed_plane_only};
 
 /// The `connect` parameter every drawing command takes (see `connect_points`).
 macro_rules! connect_doc {

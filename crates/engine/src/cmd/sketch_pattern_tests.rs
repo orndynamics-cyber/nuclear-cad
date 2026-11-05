@@ -755,3 +755,56 @@ fn circular_pattern_expressions_validate_inputs_and_keep_numeric_compatibility()
         assert!(a.id == b.id && a.pos.dist(b.pos) < 1e-9, "{} moved", a.id);
     }
 }
+
+/// A circle's centre, the sketch origin and a line's midpoint all serve as a circular pattern's
+/// centre, and each stays associative: the copies follow when the referenced geometry moves, and
+/// undo restores the sketch exactly. A curve with no centre (a spline, used as a midpoint) is
+/// refused rather than given an invented one.
+#[test]
+fn circular_center_from_a_circle_the_origin_or_a_midpoint_follows_its_source() {
+    let around = |s: &Session, copies: &[String], seed: Vec2, center: Vec2| {
+        for (k, id) in copies.iter().enumerate() {
+            let a = (90.0 * (k + 1) as f64).to_radians();
+            let d = seed - center;
+            let expected = center + Vec2::new(d.x * a.cos() - d.y * a.sin(), d.x * a.sin() + d.y * a.cos());
+            assert!(point(&sketch(s), &format!("{id}.center")).dist(expected) < 1e-6, "{id}");
+        }
+    };
+    // A circle's centre.
+    let mut s = new_sketch();
+    run(&mut s, "sketch.circle.center", json!({"center":[5,5],"radius":3,"id":"hub"}));
+    run(&mut s, "sketch.circle.center", json!({"center":[15,5],"radius":1,"id":"seed"}));
+    let before = s.doc.to_json();
+    let out = run(&mut s, "sketch.pattern.circular", json!({"entities":["seed"],"center":"hub.center","count":4,"angle":360,"alignment":"right"}));
+    let copies = ids(&out["curves"]);
+    around(&s, &copies, Vec2::new(15., 5.), Vec2::new(5., 5.));
+    run(&mut s, "sketch.constraint.fix", json!({"entities":["seed"]}));
+    run(&mut s, "sketch.drag", json!({"entity":"hub.center","from":[5,5],"to":[7,4]}));
+    around(&s, &copies, Vec2::new(15., 5.), Vec2::new(7., 4.));
+    check_relations(&s);
+    for _ in 0..3 {
+        run(&mut s, "edit.undo", json!({}));
+    }
+    assert_eq!(s.doc.to_json(), before);
+    // The sketch origin.
+    let mut s = new_sketch();
+    run(&mut s, "sketch.circle.center", json!({"center":[10,0],"radius":1,"id":"seed"}));
+    let out = run(&mut s, "sketch.pattern.circular", json!({"entities":["seed"],"center":"origin","count":4,"angle":360,"alignment":"right"}));
+    around(&s, &ids(&out["curves"]), Vec2::new(10., 0.), Vec2::ZERO);
+    // A line's midpoint, which moves with the line.
+    let mut s = new_sketch();
+    run(&mut s, "sketch.line", json!({"points":[[-4,0],[4,0]],"ids":["axis"]}));
+    run(&mut s, "sketch.circle.center", json!({"center":[10,0],"radius":1,"id":"seed"}));
+    let out =
+        run(&mut s, "sketch.pattern.circular", json!({"entities":["seed"],"center":{"midpoint":"axis"},"count":4,"angle":360,"alignment":"right"}));
+    let copies = ids(&out["curves"]);
+    around(&s, &copies, Vec2::new(10., 0.), Vec2::ZERO);
+    run(&mut s, "sketch.constraint.fix", json!({"entities":["seed"]}));
+    run(&mut s, "sketch.drag", json!({"entity":"axis","from":[0,0],"to":[0,2]}));
+    let mid = point(&sketch(&s), out["center"].as_str().unwrap());
+    assert!((mid.y - 2.0).abs() < 1e-6, "{mid:?}");
+    around(&s, &copies, Vec2::new(10., 0.), mid);
+    // No centre is invented for a curve that has none.
+    run(&mut s, "sketch.spline.fit_point", json!({"points":[[0,5],[3,8],[6,5]],"ids":["wave"]}));
+    assert!(s.execute("sketch.pattern.circular", &json!({"entities":["seed"],"center":{"midpoint":"wave"},"count":3})).is_err());
+}

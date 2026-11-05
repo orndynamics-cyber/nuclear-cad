@@ -192,6 +192,7 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
         input_rows(d, ui, &app.session, app.preferences.origin_plane_names);
     }
     d.sync_material(&app.session);
+    let mut fillet_status = crate::fillet_guidance::status(app, d);
     match &mut d.kind {
         Kind::Material { index, editor } => crate::material_editor::rows(app, ui, index, editor),
         Kind::Appearance(k) => enter |= crate::dialogs_appearance::rows(app, ui, k, &mut d.inputs),
@@ -201,18 +202,7 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
         Kind::SaveMesh(k) => enter |= crate::dialogs_save_mesh::rows(app, ui, k, &mut d.inputs),
         Kind::ViewDxf { dashed, tolerance } => crate::dialogs_view_dxf::rows(app, ui, dashed, tolerance),
         Kind::InsertDrawing(p) => crate::dialogs_insert_drawing::rows(ui, p),
-        Kind::Sketch => {
-            if d.error.is_some() && matches!(d.inputs.first().and_then(|i| i.items.first()), Some(Sel::Face { .. })) {
-                ui_kit::text(
-                    ui,
-                    tr("This face cannot provide a durable attachment. Choose another face or explicitly use a fixed plane."),
-                    ui_kit::Text::Hint("attachment"),
-                );
-                if ui_kit::button(ui, tr("Use fixed plane"), ui_kit::Button::Normal).clicked() {
-                    d.extra.insert("fixed_plane".into(), json!(true));
-                }
-            }
-        }
+        Kind::Sketch => crate::sketch_attachment_ui::fixed_only_rows(app, ui, d),
         Kind::SketchModify(k) => enter |= crate::sketch_modify_ui::rows(ui, k, &app.session.doc),
         Kind::Text(k) => enter |= crate::sketch_text::rows(ui, k, &mut d.inputs, &mut d.active),
         Kind::TextMove(k) => enter |= crate::sketch_text_move::rows(ui, k),
@@ -345,6 +335,10 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
                 choice_row(ui, "Chamfer Type", "ch_type", ctype, &CHAMFER_TYPES);
             }
             enter |= expr_row(ui, if *chamfer { if *ctype == 0 { "Distance" } else { "Distance 1" } } else { "Radius" }, radius);
+            // Which radii build here: the user's to choose from, never applied by itself.
+            if !*chamfer && let Some(v) = crate::fillet_guidance::rows(app, ui, fillet_status.take()) {
+                *radius = crate::canvas::format_len(&app.session.doc, v);
+            }
             let mut rtype = fillet_type(&d.extra);
             if !*chamfer {
                 form_row(ui, "Type", |ui| {

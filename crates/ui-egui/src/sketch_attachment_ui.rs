@@ -382,3 +382,76 @@ pub fn display_guide_lines(app: &SolveApp, proj: &crate::viewport::Proj) -> Vec<
         .flat_map(|index| crate::sketch_display::curve_with_budget(sketch, index, &plane, proj, app.viewport.pixels_per_point(), &mut budget).parts)
         .collect()
 }
+
+/// What `dialogs::start_sketch` answers for a planar face whose current plane is valid but that
+/// a sketch could not follow (`solidcraft_engine::fixed_plane_only`).
+pub(crate) const FIXED_ONLY: &str = "sketch.fixed_plane_only";
+
+/// The face the New Sketch window warns about, kept so the warning goes with that face: picking
+/// another face tries an attachment again.
+const FIXED_ONLY_FACE: &str = "fixed_only_face";
+
+/// Show the warning for `sel`: no error line, the warning and its actions instead.
+pub(crate) fn show_fixed_only(d: &mut crate::dialogs::Dialog, sel: &Sel) {
+    if let Ok(v) = serde_json::to_value(sel) {
+        d.extra.insert(FIXED_ONLY_FACE.into(), v);
+    }
+}
+
+/// Whether the warning is up for the face picked now.
+pub(crate) fn fixed_only_shown(d: &crate::dialogs::Dialog, sel: &Sel) -> bool {
+    d.extra.get(FIXED_ONLY_FACE).and_then(|v| serde_json::from_value::<Sel>(v.clone()).ok()).is_some_and(|face| face == *sel)
+}
+
+/// The New Sketch window's rows below its selection: for a face that can only give a fixed plane,
+/// a warning band saying what that means, with Use Fixed Plane (the way on, highlighted) and
+/// Choose Another Face. Use Fixed Plane makes the sketch on the face's plane as it is now, recorded
+/// as a fixed plane, so it is never shown as following the face.
+pub(crate) fn fixed_only_rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut crate::dialogs::Dialog) {
+    let Some(sel) = d.inputs.first().and_then(|i| i.items.first()).cloned() else {
+        d.extra.remove(FIXED_ONLY_FACE);
+        return;
+    };
+    if !fixed_only_shown(d, &sel) {
+        return;
+    }
+    let t = Tokens::get();
+    let mut fixed = false;
+    let mut another = false;
+    ui_kit::strong_banner(ui, ui_kit::AssistantTone::Warning, |ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(crate::i18n::tr("This face can't keep a live link")).font(crate::fonts::semibold(t.font_body)).color(t.warning),
+            )
+            .wrap(),
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(crate::i18n::tr("This sketch can use the face's current plane, but it will not follow future changes to that face."))
+                    .size(t.font_label)
+                    .color(t.form_ink),
+            )
+            .wrap(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            let primary = ui_kit::primary_button(ui, crate::i18n::tr("Use Fixed Plane"))
+                .on_hover_text(crate::i18n::tr("Create the sketch on a fixed plane matching this face as it is now"));
+            crate::scenario::publish_target("sketch:use_fixed_plane", primary.rect);
+            fixed = primary.clicked();
+            let other = ui_kit::button(ui, crate::i18n::tr("Choose Another Face"), ui_kit::Button::Normal);
+            crate::scenario::publish_target("sketch:choose_another_face", other.rect);
+            another = other.clicked();
+        });
+    });
+    let _ = app;
+    if fixed {
+        d.extra.insert("fixed_plane".into(), json!(true));
+    }
+    if another {
+        d.extra.remove(FIXED_ONLY_FACE);
+        if let Some(input) = d.inputs.first_mut() {
+            input.items.clear();
+        }
+        d.error = None;
+    }
+}

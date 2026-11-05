@@ -344,6 +344,22 @@ pub(crate) fn banner<R>(ui: &mut Ui, tone: AssistantTone, add: impl FnOnce(&mut 
     })
 }
 
+/// A notice band that must be read before going on (a choice the user has to make): a denser
+/// fill of its tone and a border in the tone's own colour, so it stands out from the window's
+/// rows and from the plain [`banner`].
+pub(crate) fn strong_banner<R>(ui: &mut Ui, tone: AssistantTone, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    let t = Tokens::get();
+    let (ink, _) = tone.colors(&t);
+    egui::Frame::NONE.fill(ink.gamma_multiply(0.2)).stroke(egui::Stroke::new(1.5, ink)).corner_radius(t.radius_lg).inner_margin(t.space_10).show(
+        ui,
+        |ui| {
+            ui.set_min_width(ui.available_width().max(0.0));
+            ui.spacing_mut().item_spacing.y = t.space_8;
+            add(ui)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

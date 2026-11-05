@@ -2663,6 +2663,13 @@ pub struct StandardPart {
     pub size: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<f64>,
+    /// The drive it was built with (`hex_socket`, `phillips`, `slotted`, `torx`); none: the
+    /// family's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<String>,
+    /// Its detail level (`simple`, `modeled`); none: standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// A component whose contents come from another design file (Insert Design): where that file

@@ -118,6 +118,18 @@ pub(super) fn run(s: &mut Session, p: &Value, circular: bool) -> Result<Value> {
             }
             let center = match params.get("center") {
                 Some(Value::String(id)) => sk.resolve_point(id).ok_or_else(|| bad(cmd, "unknown pattern center point"))?,
+                // A line's midpoint: a point held there by a midpoint relation, so the pattern
+                // stays centred on it when the line moves.
+                Some(Value::Object(m)) if m.contains_key("midpoint") => {
+                    let line = m.get("midpoint").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`center.midpoint` must be a line id"))?;
+                    let l = sk.curve_index(line).ok_or_else(|| bad(cmd, format!("unknown line `{line}` for the pattern center")))?;
+                    let Some(Shape::Line { a, b }) = sk.shape(l) else {
+                        return Err(bad(cmd, "only a straight line has a midpoint to center a pattern on"));
+                    };
+                    let at = sk.add_point((a + b) * 0.5, None)?;
+                    sk.add_constraint(solidcraft_sketch::ConstraintKind::Midpoint { p: at, l }, None)?;
+                    at
+                }
                 Some(value) => {
                     let pos = vec2(value).ok_or_else(|| bad(cmd, "`center` must be [x,y] or a point ref"))?;
                     // A centre placed in empty space is a real point that can subsequently
