@@ -209,6 +209,7 @@ pub mod preview;
 mod primitive_placement;
 #[cfg(test)]
 mod primitive_units_tests;
+pub mod problems_ui;
 pub mod recommend;
 pub mod recovery_ui;
 pub mod ref_images;
@@ -517,6 +518,7 @@ pub struct SolveApp {
     pub issue_report: issue_report::ReportState,
     /// The Crash Reports window.
     pub crashes: crash_ui::CrashUi,
+    pub problems: problems_ui::ProblemsUi,
     /// The update check and its window (`update`).
     pub updater: update::Updater,
     /// Safari's steps for installing the web app, while their window is open (`install`).
@@ -741,6 +743,7 @@ impl SolveApp {
             messages: messages::Messages::default(),
             issue_report: issue_report::ReportState::default(),
             crashes: crash_ui::CrashUi::default(),
+            problems: problems_ui::ProblemsUi::default(),
             updater: update::Updater::default(),
             install_steps: None,
             toolbar_custom: toolbar_custom::ToolbarCustom::default(),

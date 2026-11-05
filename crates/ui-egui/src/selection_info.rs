@@ -27,7 +27,8 @@ const MEASURE_AT_MOST: usize = 64;
 /// The measurement of the current selection, measured again only when it or the design changes.
 fn measured(app: &SolveApp, ctx: &egui::Context) -> Option<Value> {
     let sel = &app.session.selection;
-    if sel.is_empty() {
+    // A History feature selected is not geometry: nothing to measure (and no error to show).
+    if sel.iter().all(|s| matches!(s, solidcraft_engine::Sel::Feature { .. })) {
         return None;
     }
     let key = (app.session.revision, serde_json::to_string(sel).unwrap_or_default());
