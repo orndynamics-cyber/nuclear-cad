@@ -243,7 +243,13 @@ fn studio_section(app: &mut SolveApp, ui: &mut egui::Ui) {
                     ui.horizontal(|ui| {
                         let colour = crate::theme::parse_hex(&app.preferences.studio_material);
                         let (swatch, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-                        ui.painter().rect(swatch, t.radius_sm, colour.unwrap_or(t.panel), t.control_border_stroke(t.control_border), egui::StrokeKind::Inside);
+                        ui.painter().rect(
+                            swatch,
+                            t.radius_sm,
+                            colour.unwrap_or(t.panel),
+                            t.control_border_stroke(t.control_border),
+                            egui::StrokeKind::Inside,
+                        );
                         let id = egui::Id::new("sc_studio_material");
                         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| app.preferences.studio_material.clone());
                         ui.set_max_width(96.0);

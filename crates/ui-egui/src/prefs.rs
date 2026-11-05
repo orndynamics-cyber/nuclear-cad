@@ -3341,7 +3341,9 @@ pub fn set(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::Valu
     {
         return Err("`studio_quality` must be performance, balanced or quality".into());
     }
-    for (key, range) in [("studio_gradient", 0.0..=1.5), ("studio_light", 0.5..=1.5), ("studio_metalness", 0.0..=1.0), ("studio_roughness", 0.1..=1.0)] {
+    for (key, range) in
+        [("studio_gradient", 0.0..=1.5), ("studio_light", 0.5..=1.5), ("studio_metalness", 0.0..=1.0), ("studio_roughness", 0.1..=1.0)]
+    {
         if let Some(v) = p.get(key)
             && !v.as_f64().is_some_and(|x| range.contains(&x))
         {

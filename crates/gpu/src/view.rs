@@ -4158,7 +4158,12 @@ pub fn uniform_bytes(cb: &Frame, w: f32, h: f32, linear: bool, reversed: bool) -
         Some(s) => {
             v.extend([1.0, finite(s.light, 1.0).clamp(0.0, 4.0), finite(s.reflections, 1.0).clamp(0.0, 4.0), if s.dither { 1.0 } else { 0.0 }]);
             v.extend([finite(s.material[0], 0.7), finite(s.material[1], 0.7), finite(s.material[2], 0.7), finite(s.metalness, 0.0).clamp(0.0, 1.0)]);
-            v.extend([finite(s.roughness, 0.4).clamp(0.05, 1.0), finite(s.assigned_roughness, 0.5).clamp(0.05, 1.0), finite(s.ao_strength, 1.0).clamp(0.0, 1.0), 0.0]);
+            v.extend([
+                finite(s.roughness, 0.4).clamp(0.05, 1.0),
+                finite(s.assigned_roughness, 0.5).clamp(0.05, 1.0),
+                finite(s.ao_strength, 1.0).clamp(0.0, 1.0),
+                0.0,
+            ]);
             v.extend([finite(s.up[0], 0.0), finite(s.up[1], 0.0), finite(s.up[2], 1.0), 0.0]);
             v.extend([finite(s.right[0], 1.0), finite(s.right[1], 0.0), finite(s.right[2], 0.0), 0.0]);
         }

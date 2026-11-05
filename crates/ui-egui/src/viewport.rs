@@ -670,13 +670,9 @@ fn supersampling(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 
 fn ao_samples(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 4], size_px: [f32; 2]) -> u32 {
     // Without AO (off, or wireframe) the count is unused: no repaint is asked for it.
     // Nuclear Graphite Studio's rendering quality sets both counts.
-    let (still, moving) = crate::theme::studio()
-        .map_or((solidcraft_gpu::view::AO_SAMPLES, solidcraft_gpu::view::AO_SAMPLES_MOVING), |look| look.quality.ao_samples());
-    if !app.preferences.ambient_occlusion || app.ui.visual_style == 2 || view_settled(app, ctx, view_proj, size_px) {
-        still
-    } else {
-        moving
-    }
+    let (still, moving) =
+        crate::theme::studio().map_or((solidcraft_gpu::view::AO_SAMPLES, solidcraft_gpu::view::AO_SAMPLES_MOVING), |look| look.quality.ao_samples());
+    if !app.preferences.ambient_occlusion || app.ui.visual_style == 2 || view_settled(app, ctx, view_proj, size_px) { still } else { moving }
 }
 
 /// The shader's Nuclear Graphite Studio parameters for this frame (`None`: the classic lights).

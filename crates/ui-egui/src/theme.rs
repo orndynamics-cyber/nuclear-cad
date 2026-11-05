@@ -658,7 +658,15 @@ pub struct StudioLook {
 
 impl Default for StudioLook {
     fn default() -> Self {
-        StudioLook { gradient: 1.0, light: 1.0, ground: true, material: STUDIO_MATERIAL, metalness: 0.65, roughness: 0.38, quality: StudioQuality::Quality }
+        StudioLook {
+            gradient: 1.0,
+            light: 1.0,
+            ground: true,
+            material: STUDIO_MATERIAL,
+            metalness: 0.65,
+            roughness: 0.38,
+            quality: StudioQuality::Quality,
+        }
     }
 }
 
@@ -1115,11 +1123,7 @@ impl Tokens {
             self.grid = mid.lerp_to_gamma(ink, 0.09);
             self.grid_major = mid.lerp_to_gamma(ink, 0.17);
         }
-        if let Some(look) = STUDIO.get() {
-            self.with_studio(look)
-        } else {
-            self
-        }
+        if let Some(look) = STUDIO.get() { self.with_studio(look) } else { self }
     }
 
     /// Nuclear Graphite Studio's view colours: the satin default material, restrained dark-grey
