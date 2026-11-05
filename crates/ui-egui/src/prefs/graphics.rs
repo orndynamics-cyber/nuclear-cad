@@ -150,6 +150,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
         ui_kit::text(ui, app.tr("prefs.contact_shading_note"), ui_kit::Text::Hint("ao"));
     });
+    studio_section(app, ui);
     ui_kit::settings_section(ui, "viewport", app.tr("prefs.viewport"), |ui| {
         let response = ui_kit::checkbox(ui, app.tr("ui.cosmetic_thread_markings"), &mut app.preferences.cosmetic_threads)
             .on_hover_text(app.tr("ui.cosmetic_thread_markings_help"));
@@ -200,4 +201,90 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         };
         ui_kit::text(ui, &renderer, ui_kit::Text::Inline);
     });
+}
+
+/// Nuclear Graphite Studio: the viewport preset's own controls, and a way back to it. Shadows,
+/// ambient occlusion, edges and the grid are the view's existing settings, shown here too.
+fn studio_section(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let t = crate::theme::Tokens::get();
+    ui_kit::settings_section(ui, "studio", app.tr("prefs.studio"), |ui| {
+        let on = app.preferences.viewport_background == crate::theme::ViewportBackground::NuclearStudio;
+        if !on {
+            ui_kit::text(ui, app.tr("prefs.studio_off_note"), ui_kit::Text::Hint("studio_off"));
+        }
+        ui.add_enabled_ui(on, |ui| {
+            setting::studio_gradient(app, ui);
+            setting::studio_light(app, ui);
+            ui.columns(2, |columns| {
+                if let Some(left) = columns.get_mut(0) {
+                    setting::studio_ground(app, left);
+                    ui_kit::checkbox(left, crate::i18n::tr_label("Ground shadow"), &mut app.ui.ground_shadow);
+                }
+                if let Some(right) = columns.get_mut(1) {
+                    ui_kit::checkbox(right, app.tr("prefs.contact_shading"), &mut app.preferences.ambient_occlusion);
+                    let mut edges = matches!(app.ui.visual_style, 0 | 3);
+                    if ui_kit::checkbox(right, app.tr("prefs.studio_edges"), &mut edges).changed() {
+                        app.ui.visual_style = if edges { 0 } else { 1 };
+                    }
+                }
+            });
+            ui_kit::settings_form(ui, t.space_24 * 6.0 + t.space_6, |ui| {
+                ui_kit::row(ui, app.tr("prefs.studio_quality"), |ui| {
+                    let all = crate::theme::StudioQuality::ALL;
+                    let labels: Vec<&str> = all.iter().map(|q| crate::i18n::tr(q.label_id())).collect();
+                    let mut selected = all.iter().position(|q| *q == app.preferences.studio_quality).unwrap_or(2);
+                    let response = ui_kit::dropdown(ui, "studio_quality", &mut selected, &labels);
+                    crate::scenario::publish_target("prefs:studio_quality", response.rect);
+                    if let Some(q) = all.get(selected) {
+                        app.preferences.studio_quality = *q;
+                    }
+                });
+                ui_kit::row(ui, app.tr("prefs.studio_material"), |ui| {
+                    ui.horizontal(|ui| {
+                        let colour = crate::theme::parse_hex(&app.preferences.studio_material);
+                        let (swatch, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                        ui.painter().rect(swatch, t.radius_sm, colour.unwrap_or(t.panel), t.control_border_stroke(t.control_border), egui::StrokeKind::Inside);
+                        let id = egui::Id::new("sc_studio_material");
+                        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| app.preferences.studio_material.clone());
+                        ui.set_max_width(96.0);
+                        let (_, changed) = ui_kit::text_field(ui, &mut text, "#rrggbb");
+                        if changed && let Some(c) = crate::theme::parse_hex(&text) {
+                            app.preferences.studio_material = crate::theme::format_hex(c);
+                        }
+                        ui.data_mut(|d| d.insert_temp(id, text));
+                    });
+                });
+            });
+            setting::studio_metalness(app, ui);
+            setting::studio_roughness(app, ui);
+            ui_kit::text(ui, app.tr("prefs.studio_material_note"), ui_kit::Text::Hint("studio_material"));
+        });
+        let reset = ui_kit::button(ui, app.tr("prefs.studio_reset"), ui_kit::Button::Enabled(true));
+        crate::scenario::publish_target("prefs:studio_reset", reset.rect);
+        if reset.clicked() {
+            reset_studio(app);
+            ui.data_mut(|d| d.remove::<String>(egui::Id::new("sc_studio_material")));
+            app.set_status(app.tr("prefs.studio_reset_done").to_string(), false);
+        }
+    });
+}
+
+/// Reset to Nuclear Graphite Studio: the preset as the view, with its own defaults (backdrop,
+/// light, floor, default material, quality), shadows, contact shading and edges on. Designs and
+/// the appearances assigned in them are not touched.
+pub(crate) fn reset_studio(app: &mut SolveApp) {
+    let d = Prefs::default();
+    app.preferences.viewport_background = crate::theme::ViewportBackground::NuclearStudio;
+    app.preferences.studio_gradient = d.studio_gradient;
+    app.preferences.studio_light = d.studio_light;
+    app.preferences.studio_ground = d.studio_ground;
+    app.preferences.studio_material = d.studio_material;
+    app.preferences.studio_metalness = d.studio_metalness;
+    app.preferences.studio_roughness = d.studio_roughness;
+    app.preferences.studio_quality = d.studio_quality;
+    app.preferences.ambient_occlusion = true;
+    app.ui.ground_shadow = true;
+    if !matches!(app.ui.visual_style, 0 | 3) {
+        app.ui.visual_style = 0;
+    }
 }

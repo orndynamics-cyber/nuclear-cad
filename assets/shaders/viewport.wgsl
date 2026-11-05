@@ -20,6 +20,13 @@ struct U {
     sel: vec4<f32>,    // xyz a whole selected body's colour before lighting
     product_lights_meta: vec4<f32>, // explicit preview flag and bounded count
     product_lights: array<vec4<f32>,84>, // position/kind, radiance, axis/cone, attenuation
+    // Nuclear Graphite Studio (`view::Studio`): x = 1 on, y light intensity, z reflection
+    // intensity, w = 1 dither the shaded colour
+    studio: vec4<f32>,
+    studio_m: vec4<f32>,  // the default (unassigned) material: sRGB colour, metalness
+    studio_r: vec4<f32>,  // x roughness of that material, y roughness of assigned colours, z AO strength
+    studio_up: vec4<f32>, // the camera's up, in the world (the light rig turns with the camera)
+    studio_rt: vec4<f32>, // the camera's right
 };
 
 fn reversed() -> bool {
@@ -280,6 +287,11 @@ fn solid(i: TOut, front: bool) -> vec4<f32> {
     // Silhouettes (styles with edges): where a curved surface turns away from the eye, a line
     // about 1.5 px wide, on the visible surface only (depth-correct).
     if (u.screen.w > 0.5 && length(i.n) > 0.5 && fw > 1e-6) {
+        if (u.studio.x > 0.5) {
+            // The studio's silhouette: a fine dark-grey line, no heavy outline.
+            let a = 0.8 * (1.0 - smoothstep(fw * 0.5, fw * 1.4, abs(ndv)));
+            return vec4<f32>(mix(c.rgb, out_color(vec4<f32>(0.17, 0.18, 0.20, 1.0)).rgb, a), c.a);
+        }
         let a = 1.0 - smoothstep(fw * 0.8, fw * 2.0, abs(ndv));
         return vec4<f32>(mix(c.rgb, out_color(vec4<f32>(0.07, 0.08, 0.10, 1.0)).rgb, a), c.a);
     }
@@ -460,7 +472,9 @@ fn fs_hl_hover(i: TOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_hl_selected(i: TOut) -> @location(0) vec4<f32> {
     if (clipped(i.wp)) { discard; }
-    return lit_color(i, 1.0, vec4<f32>(u.sel.rgb, i.c.a));
+    // `sel.w`: how far toward the selection colour (1: all of it; the studio keeps the body's own
+    // shading under an orange tint).
+    return lit_color(i, 1.0, vec4<f32>(mix(i.c.rgb, u.sel.rgb, u.sel.w), i.c.a));
 }
 
 /// Reference planes: shaded like `fs_tri`, but never cut by the section plane.
@@ -528,6 +542,9 @@ fn lit_color(i: TOut, visibility: f32, base: vec4<f32>) -> vec4<f32> {
         let encoded=select(mapped*12.92,1.055*pow(mapped,vec3<f32>(1.0/2.4))-vec3<f32>(0.055),mapped>vec3<f32>(0.0031308));
         return out_color(vec4<f32>(encoded,base.a));
     }
+    if (u.studio.x > 0.5) {
+        return studio_lit(i, n, visibility, base);
+    }
     let key = normalize(v * 0.8 + vec3<f32>(-0.3, 0.2, 0.6));
     let diff = max(dot(n, key), 0.0);
     let fill = max(dot(n, v), 0.0);
@@ -538,6 +555,104 @@ fn lit_color(i: TOut, visibility: f32, base: vec4<f32>) -> vec4<f32> {
     let spec = pow(nh, 40.0) * 0.22 + pow(nh, 6.0) * 0.07;
     let k = 0.40 + 0.38 * diff + 0.25 * fill - (0.40 + 0.25 * fill) * (1.0 - visibility);
     return out_color(vec4<f32>(min(base.rgb * k + vec3<f32>(spec), vec3<f32>(1.0)), base.a));
+}
+
+/// A direction given in the camera's frame (x right, y up, z toward the viewer) in the world.
+fn studio_dir(x: f32, y: f32, z: f32) -> vec3<f32> {
+    return normalize(u.studio_rt.xyz * x + u.studio_up.xyz * y + normalize(u.back.xyz) * z);
+}
+
+/// The studio's light seen along `r` (linear radiance), blurred by `rough`: a neutral grey room,
+/// lighter above, with three large soft panels. Each panel's lobe widens with the roughness and
+/// its peak drops in proportion, so a rougher surface shows the same light spread out (broad
+/// satin highlights) rather than a smaller, dimmer one. The room never goes black, so a metal
+/// reflects grey where no panel is (no black mirrors).
+fn studio_env(r: vec3<f32>, rough: f32) -> vec3<f32> {
+    let up = dot(r, u.studio_up.xyz);
+    var c = vec3<f32>(mix(0.10, 0.28, smoothstep(-0.55, 0.85, up)));
+    let w = rough * rough * 0.55;
+    // Key: a large softbox above, in front and to the left.
+    let key = studio_dir(-0.55, 0.62, 0.56);
+    let kw = 0.10 + w;
+    c += vec3<f32>(2.8, 2.77, 2.69) * (0.10 / kw) * exp((dot(r, key) - 1.0) / kw);
+    // Fill: weaker, from the right, keeps the far side readable.
+    let fill = studio_dir(0.72, 0.08, 0.69);
+    let fw = 0.20 + w;
+    c += vec3<f32>(0.55, 0.56, 0.59) * (0.20 / fw) * exp((dot(r, fill) - 1.0) / fw);
+    // Top and back: a narrower strip that separates the silhouette from the backdrop.
+    let rim = studio_dir(0.12, 0.78, -0.62);
+    let rw = 0.06 + w;
+    c += vec3<f32>(1.1) * (0.06 / rw) * exp((dot(r, rim) - 1.0) / rw);
+    return c;
+}
+
+/// The light a matte surface facing `n` receives from the same studio (linear irradiance / pi).
+fn studio_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let up = dot(n, u.studio_up.xyz);
+    var e = vec3<f32>(mix(0.08, 0.22, up * 0.5 + 0.5));
+    // Area lights wrap past the terminator, so shading turns gradually.
+    let wrap = 0.15;
+    e += vec3<f32>(1.0, 0.99, 0.96) * 0.85 * pow(clamp((dot(n, studio_dir(-0.55, 0.62, 0.56)) + wrap) / (1.0 + wrap), 0.0, 1.0), 1.6);
+    e += vec3<f32>(0.80, 0.82, 0.86) * 0.30 * pow(clamp((dot(n, studio_dir(0.72, 0.08, 0.69)) + wrap) / (1.0 + wrap), 0.0, 1.0), 1.6);
+    e += vec3<f32>(0.20) * clamp(dot(n, studio_dir(0.12, 0.78, -0.62)), 0.0, 1.0);
+    return e;
+}
+
+/// Split-sum environment BRDF, analytic fit (Karis 2014, after Lazarov): the share of the
+/// reflected environment that leaves a surface of reflectance `f0`.
+fn studio_brdf(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r = rough * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + vec3<f32>(ab.y);
+}
+
+/// A soft shoulder: linear to 0.62, then easing toward 1, so the brightest reflections keep their
+/// shape instead of clipping to white.
+fn studio_tone(x: vec3<f32>) -> vec3<f32> {
+    let t = 0.62;
+    let over = max(x - vec3<f32>(t), vec3<f32>(0.0));
+    let eased = vec3<f32>(t) + (1.0 - t) * (vec3<f32>(1.0) - exp(-over / (1.0 - t)));
+    return select(x, eased, x > vec3<f32>(t));
+}
+
+/// Nuclear Graphite Studio shading: physically based (metal/roughness) under the studio's
+/// environment, in linear light, tone mapped and encoded as sRGB. Bodies in the default material's
+/// colour are the satin silver-grey metal; any other colour (an assigned appearance, a face look)
+/// is kept and shaded as a satin dielectric of that colour, so assigned materials stay as chosen.
+fn studio_lit(i: TOut, n: vec3<f32>, visibility: f32, base: vec4<f32>) -> vec4<f32> {
+    var to_eye = normalize(u.back.xyz);
+    if (u.eye.w > 0.5) { to_eye = normalize(u.eye.xyz - i.wp); }
+    var nn = n;
+    if (dot(nn, to_eye) < 0.0) { nn = -nn; }
+    let ndv = clamp(dot(nn, to_eye), 1e-3, 1.0);
+    let srgb = base.rgb;
+    let is_default = all(abs(srgb - u.studio_m.rgb) < vec3<f32>(1.5 / 255.0));
+    let metal = select(0.0, u.studio_m.w, is_default);
+    let rough = clamp(select(u.studio_r.y, u.studio_r.x, is_default), 0.05, 1.0);
+    let albedo = to_linear(srgb);
+    let f0 = mix(vec3<f32>(0.04), albedo, metal);
+    // Occlusion darkens the room's light more than the panels' highlights, so creases and
+    // cavities go darker without turning black.
+    let ao = mix(1.0, visibility, u.studio_r.z);
+    let spec_ao = mix(1.0, ao, 0.55);
+    let r = reflect(-to_eye, nn);
+    let spec = studio_env(r, rough) * studio_brdf(f0, rough, ndv) * u.studio.z * spec_ao;
+    let diff = albedo * (1.0 - metal) * studio_irradiance(nn) * ao;
+    // Metals get some of their colour back as diffuse-like sheen: a satin finish scatters, and a
+    // pure mirror term would show the dark room in the faces turned away from the panels.
+    let sheen = albedo * metal * 0.3 * studio_irradiance(nn) * ao;
+    var c = (diff + spec + sheen) * u.studio.y * 1.35;
+    c = studio_tone(c);
+    var encoded = select(c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), c > vec3<f32>(0.0031308));
+    if (u.studio.w > 0.5) {
+        // Half a level of interleaved noise: smooth curved faces without 8-bit banding.
+        let noise = fract(52.9829189 * fract(dot(i.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+        encoded += vec3<f32>((noise - 0.5) / 255.0);
+    }
+    return out_color(vec4<f32>(clamp(encoded, vec3<f32>(0.0), vec3<f32>(1.0)), base.a));
 }
 
 // Lines, decals and ghosts are drawn at their own depth: opaque faces are pushed back by their

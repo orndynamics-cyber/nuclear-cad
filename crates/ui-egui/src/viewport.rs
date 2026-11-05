@@ -554,6 +554,8 @@ fn scene_key(app: &SolveApp) -> u64 {
     app.ui.visual_style.hash(&mut h);
     app.preferences.vertex_markers.hash(&mut h);
     app.ui.ground_shadow.hash(&mut h);
+    // Nuclear Graphite Studio's default material, floor and shadow detail are built into the scene.
+    crate::theme::studio().map(|l| (l.material, l.ground, l.quality)).hash(&mut h);
     solidcraft_engine::doc::display_quality::current().hash(&mut h);
     lod_generation(app).hash(&mut h);
     app.viewport.mesh_lods.generation().hash(&mut h);
@@ -667,11 +669,34 @@ fn supersampling(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 
 /// still for a moment, fewer while it moves, so orbiting with AO on stays quick.
 fn ao_samples(app: &mut SolveApp, ctx: &egui::Context, view_proj: [[f32; 4]; 4], size_px: [f32; 2]) -> u32 {
     // Without AO (off, or wireframe) the count is unused: no repaint is asked for it.
+    // Nuclear Graphite Studio's rendering quality sets both counts.
+    let (still, moving) = crate::theme::studio()
+        .map_or((solidcraft_gpu::view::AO_SAMPLES, solidcraft_gpu::view::AO_SAMPLES_MOVING), |look| look.quality.ao_samples());
     if !app.preferences.ambient_occlusion || app.ui.visual_style == 2 || view_settled(app, ctx, view_proj, size_px) {
-        solidcraft_gpu::view::AO_SAMPLES
+        still
     } else {
-        solidcraft_gpu::view::AO_SAMPLES_MOVING
+        moving
     }
+}
+
+/// The shader's Nuclear Graphite Studio parameters for this frame (`None`: the classic lights).
+fn studio_frame(proj: &Proj) -> Option<solidcraft_gpu::view::Studio> {
+    let look = crate::theme::studio()?;
+    let (right, up, _) = proj.cam.basis();
+    let rgb = |c: Color32| [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0];
+    Some(solidcraft_gpu::view::Studio {
+        light: look.light,
+        reflections: 1.0,
+        dither: true,
+        material: rgb(look.material),
+        metalness: look.metalness,
+        roughness: look.roughness,
+        assigned_roughness: 0.5,
+        ao_strength: 0.9,
+        up: up.to_f32(),
+        right: right.to_f32(),
+        selection_mix: 0.32,
+    })
 }
 
 /// Whether the frame on screen is the full-quality one a screenshot should wait for: with
@@ -1099,6 +1124,13 @@ struct BodyDraw {
     slot_base: u32,
     edge: crate::gpu::PaletteIndex,
     hidden_edge: crate::gpu::PaletteIndex,
+    /// Its edges' width in pixels (finer in Nuclear Graphite Studio).
+    edge_width: f32,
+}
+
+/// The model's edges' width: 1.3 px, or 1 px under Nuclear Graphite Studio's restrained edges.
+fn body_edge_width() -> f32 {
+    if crate::theme::studio().is_some() { 1.0 } else { 1.3 }
 }
 
 impl BodyDraw {
@@ -1109,6 +1141,7 @@ impl BodyDraw {
         (std::sync::Arc::as_ptr(&self.mesh) as usize).hash(&mut h);
         self.place.iter().flatten().flatten().for_each(|v| v.to_bits().hash(&mut h));
         (self.faded, self.on_gpu, shaded, edges, hidden_edges, markers, self.slot_base, self.edge.0, self.hidden_edge.0).hash(&mut h);
+        self.edge_width.to_bits().hash(&mut h);
         h.finish()
     }
 
@@ -1140,7 +1173,7 @@ impl BodyDraw {
             }
             for w in e.windows(2) {
                 let (a, b) = (at(w[0]), at(w[1]));
-                out.line(a, b, self.edge, 1.3);
+                out.line(a, b, self.edge, self.edge_width);
                 if hidden_edges {
                     out.hidden_line(a, b, self.hidden_edge, 1.0);
                 }
@@ -1551,6 +1584,7 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
                 slot_base: slots.faces,
                 edge: slots.edge,
                 hidden_edge: slots.hidden_edge,
+                edge_width: body_edge_width(),
             },
             None => BodyDraw {
                 name,
@@ -1564,6 +1598,7 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
                 slot_base: slots.faces,
                 edge: slots.edge,
                 hidden_edge: slots.hidden_edge,
+                edge_width: body_edge_width(),
             },
         };
         let key = body.key(shaded, edges, hidden_edges, markers);
@@ -1604,7 +1639,12 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
         *b = made;
     }
     sc.instanced = instances.finish(app);
-    if app.ui.ground_shadow && app.ui.visual_style != 2 && app.cam.pitch > 0.0 {
+    if let Some(look) = crate::theme::studio() {
+        // Nuclear Graphite Studio: the footprint's soft shadow and the faint floor, each optional.
+        if (app.ui.ground_shadow || look.ground) && app.ui.visual_style != 2 && app.cam.pitch > 0.0 {
+            crate::studio_ground::build(&mut sc, app, &st, look, app.ui.ground_shadow);
+        }
+    } else if app.ui.ground_shadow && app.ui.visual_style != 2 && app.cam.pitch > 0.0 {
         ground_shadow(&mut sc, app, &st);
     }
     // Section: the outline of each body where the plane cuts it, in the view's text colour (#4146).
@@ -3177,6 +3217,10 @@ fn mesh_tris(sc: &mut GpuScene, m: &solidcraft_engine::geom::Mesh, col: [u8; 4],
     }
 }
 
+/// How far a selected face's colour goes toward the selection orange under Nuclear Graphite
+/// Studio: a tint that keeps the face's shading, with the orange boundary doing the work.
+const STUDIO_FACE_TINT: f32 = 0.16;
+
 /// How much wider a sketch curve's halo is than the curve (#4862): a 1 px rim each side.
 const SKETCH_HALO_WIDTH: f32 = 2.0;
 
@@ -3207,6 +3251,10 @@ fn edge_lines(sc: &mut GpuScene, e: &[Vec3], cols: EdgeColours, w: f32, normals:
             let word = normals.get(i).map_or(flat, |n| crate::gpu::lifted_width(width, *n));
             sc.lifted_line_word(p[0].to_f32(), p[1].to_f32(), col, word);
         }
+    }
+    // Nuclear Graphite Studio respects depth: what the model hides is not lit through it.
+    if crate::theme::studio().is_some() {
+        return;
     }
     for p in e.windows(2) {
         sc.hidden_line(p[0].to_f32(), p[1].to_f32(), cols.hidden, (w * 0.7).max(1.0));
@@ -3243,6 +3291,9 @@ fn edge_normals(m: &solidcraft_engine::geom::Mesh, e: &[Vec3]) -> Vec<[[f32; 3];
 
 /// The outline of a highlighted face where the model hides it (dimmed).
 fn hidden_face_outline(sc: &mut GpuScene, m: &solidcraft_engine::geom::Mesh, face: usize, col: Color32) {
+    if crate::theme::studio().is_some() {
+        return;
+    }
     let col = sc.color(c4(col.gamma_multiply(0.45)));
     for (ei, e) in m.edges.iter().enumerate() {
         let on = m.edge_faces.get(ei).is_some_and(|f| f.iter().any(|x| *x as usize == face));
@@ -3740,7 +3791,22 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
             Sel::Face { body, index, .. } => {
                 // A live preview stands in for the body: its old faces would fight with it.
                 if let Some(b) = st.body(body).filter(|_| app.session.body_visible(body) && !replaced(body)) {
-                    face_tris(&mut feedback, &shown(b), *index, c4(t.sel_face), false);
+                    if crate::theme::studio().is_some() {
+                        // Nuclear Graphite Studio: the face keeps its shading under a faint orange
+                        // tint, and its own boundary edges are drawn in the selection orange.
+                        let (r, g, bl) = body_rgb(app, body);
+                        let tint = Color32::from_rgb(r, g, bl).lerp_to_gamma(t.sel_face, STUDIO_FACE_TINT);
+                        face_tris(&mut feedback, &shown(b), *index, c4(tint), true);
+                        let m = drawn(b);
+                        for (ei, e) in m.edges.iter().enumerate() {
+                            let on = m.edge_faces.get(ei).is_some_and(|f| f.iter().any(|x| *x as usize == *index));
+                            if on && m.edge_pickable(ei) {
+                                edge_lines(&mut feedback, e, selected_edge, 2.0, &edge_normals(&m, e));
+                            }
+                        }
+                    } else {
+                        face_tris(&mut feedback, &shown(b), *index, c4(t.sel_face), false);
+                    }
                     hidden_face_outline(&mut feedback, &drawn(b), *index, t.sel_edge);
                 }
             }
@@ -4200,18 +4266,23 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let held = crate::select_other::track_hold(app, ui.ctx(), &proj, inside, primary_pressed, primary_down, hover, navigating_from_press);
     crate::select_other::hover_override(app);
     let painter = ui.painter_at(rect);
-    // Background gradient.
-    let (top, bot) = (t.viewport_top, t.viewport_bottom);
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.right_bottom(), bot);
-    mesh.colored_vertex(rect.left_bottom(), bot);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(Shape::mesh(mesh));
-    if crate::toolbar::nuclear_hud() {
-        painter.add(Shape::mesh(studio_glow(rect)));
+    if let Some(look) = crate::theme::studio() {
+        // Nuclear Graphite Studio: the graphite backdrop, lighter behind and beneath the model.
+        painter.add(Shape::mesh(studio_backdrop(rect, look.gradient)));
+    } else {
+        // Background gradient.
+        let (top, bot) = (t.viewport_top, t.viewport_bottom);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(rect.left_top(), top);
+        mesh.colored_vertex(rect.right_top(), top);
+        mesh.colored_vertex(rect.right_bottom(), bot);
+        mesh.colored_vertex(rect.left_bottom(), bot);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(Shape::mesh(mesh));
+        if crate::toolbar::nuclear_hud() {
+            painter.add(Shape::mesh(studio_glow(rect)));
+        }
     }
 
     // ---- model ----
@@ -4300,6 +4371,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let c = t.body_selected;
                 [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0]
             },
+            studio: studio_frame(&proj),
         });
         painter.add(egui_wgpu::Callback::new_paint_callback(rect, cb));
         // The graphics card had no memory for the view's frame (#7296): say once why it looks
@@ -5623,6 +5695,70 @@ fn studio_glow(rect: Rect) -> egui::Mesh {
     }
     for i in 0..SEGMENTS {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % SEGMENTS);
+    }
+    mesh
+}
+
+/// The colour of Nuclear Graphite Studio's backdrop at `(u, v)` across the view (0..1, v down),
+/// as straight sRGB 0..1, `strength` scaling every departure from the flat outer graphite (0
+/// flat, 1 the preset). Built from the preset's colour roles: a dark upper band, a restrained
+/// vertical gradient, a broad light behind the model, a lit region beneath it that reads as the
+/// floor without a horizon line, and slightly darker corners. Every term is a smooth falloff
+/// (no rings, no hard edge), so the mesh's interpolation shows no bands.
+pub(crate) fn studio_backdrop_colour(u: f32, v: f32, strength: f32) -> [f32; 3] {
+    let rgb = |c: Color32| [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0];
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    };
+    let smooth = |e0: f32, e1: f32, x: f32| {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (upper, outer, central, lower, ground) = (
+        rgb(crate::theme::STUDIO_UPPER),
+        rgb(crate::theme::STUDIO_OUTER),
+        rgb(crate::theme::STUDIO_CENTRAL),
+        rgb(crate::theme::STUDIO_LOWER),
+        rgb(crate::theme::STUDIO_GROUND),
+    );
+    // Upper to outer graphite, then toward the ground base low in the view.
+    let mut c = mix(upper, outer, smooth(0.0, 0.5, v));
+    c = mix(c, ground, smooth(0.5, 1.05, v) * 0.55);
+    // A broad light behind the model, a little below the middle.
+    let (dx, dy) = ((u - 0.5) / 0.46, (v - 0.56) / 0.52);
+    c = mix(c, central, (-(dx * dx + dy * dy) * 1.6).exp() * 0.95);
+    // The lit region beneath the model: wide and low, so it reads as the studio floor.
+    let (fx, fy) = ((u - 0.5) / 0.40, (v - 0.84) / 0.26);
+    c = mix(c, lower, (-(fx * fx + fy * fy) * 1.5).exp() * 0.72);
+    // Slightly darker corners.
+    let (cx, cy) = ((u - 0.5) * 1.55, (v - 0.5) * 1.25);
+    c = mix(c, mix(upper, outer, 0.3), smooth(0.55, 1.2, (cx * cx + cy * cy).sqrt()) * 0.5);
+    let flat = outer;
+    let s = strength.clamp(0.0, 1.5);
+    [flat[0] + (c[0] - flat[0]) * s, flat[1] + (c[1] - flat[1]) * s, flat[2] + (c[2] - flat[2]) * s].map(|x| x.clamp(0.0, 1.0))
+}
+
+/// Nuclear Graphite Studio's backdrop over `rect`: a fine grid of vertices coloured by
+/// [`studio_backdrop_colour`], so the smooth falloffs come out smooth (egui dithers the fill).
+fn studio_backdrop(rect: Rect, strength: f32) -> egui::Mesh {
+    const COLS: u32 = 40;
+    const ROWS: u32 = 30;
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=ROWS {
+        for i in 0..=COLS {
+            let (u, v) = (i as f32 / COLS as f32, j as f32 / ROWS as f32);
+            let [r, g, b] = studio_backdrop_colour(u, v, strength);
+            let byte = |x: f32| (x * 255.0).round().clamp(0.0, 255.0) as u8;
+            mesh.colored_vertex(pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height()), Color32::from_rgb(byte(r), byte(g), byte(b)));
+        }
+    }
+    let at = |i: u32, j: u32| j * (COLS + 1) + i;
+    for j in 0..ROWS {
+        for i in 0..COLS {
+            mesh.add_triangle(at(i, j), at(i + 1, j), at(i + 1, j + 1));
+            mesh.add_triangle(at(i, j), at(i + 1, j + 1), at(i, j + 1));
+        }
     }
     mesh
 }
@@ -7639,6 +7775,7 @@ mod tests {
                     ssaa: 1.0,
                     hover_tint: [0.0; 3],
                     selection_tint: [0.0; 3],
+                    studio: None,
                 };
                 let t0 = std::time::Instant::now();
                 let mut encoder = device.create_command_encoder(&Default::default());

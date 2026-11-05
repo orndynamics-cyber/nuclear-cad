@@ -151,8 +151,9 @@ fn octahedral6(n: [f32; 3]) -> u32 {
 }
 /// The shader's `U`: the view-projection matrix, 10 `vec4`s (the tenth carries the ambient
 /// occlusion radius), the 8 analysis colours, their flags, the depth direction and the two
-/// whole-body highlight colours (`uniform_bytes`).
-const UNIFORM_SIZE: u64 = 416 + 16 + 21 * 64;
+/// whole-body highlight colours (`uniform_bytes`), the product lights and the studio's five
+/// `vec4`s ([`Studio`]).
+const UNIFORM_SIZE: u64 = 416 + 16 + 21 * 64 + 5 * 16;
 
 /// A body drawn from its display plan, evaluated on the GPU: the plan, and a palette index per
 /// face (the plan's face numbering; faces past the end take the last index).
@@ -1010,6 +1011,47 @@ pub struct Frame {
     pub hover_tint: [f32; 3],
     /// Whole-body selection highlight: a selected body's colour before lighting (sRGB 0..1).
     pub selection_tint: [f32; 3],
+    /// The Nuclear Graphite Studio look (`None`: the classic fixed lights).
+    pub studio: Option<Studio>,
+}
+
+/// Nuclear Graphite Studio: physically based shading of the model under a soft three-panel
+/// studio that turns with the camera (so orbiting never changes the lighting abruptly). Only the
+/// look changes: geometry, depth and picking are as without it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Studio {
+    /// Overall light (1: the preset).
+    pub light: f32,
+    /// Strength of the environment's reflections (1: the preset).
+    pub reflections: f32,
+    /// Break 8-bit banding on smooth faces with half a level of noise.
+    pub dither: bool,
+    /// The colour bodies without an assigned appearance are given (sRGB 0..1): fragments in this
+    /// colour get `metalness` and `roughness`; every other colour is a satin dielectric.
+    pub material: [f32; 3],
+    pub metalness: f32,
+    pub roughness: f32,
+    /// Roughness of assigned colours.
+    pub assigned_roughness: f32,
+    /// How much ambient occlusion darkens (0..1).
+    pub ao_strength: f32,
+    /// The camera's up and right in the world.
+    pub up: [f32; 3],
+    pub right: [f32; 3],
+    /// How far a whole selected body goes toward the selection colour (1: replaced).
+    pub selection_mix: f32,
+}
+
+impl Studio {
+    fn hash_into(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash as _;
+        let values = [self.light, self.reflections, self.metalness, self.roughness, self.assigned_roughness, self.ao_strength, self.selection_mix];
+        values.map(f32::to_bits).hash(h);
+        self.material.map(f32::to_bits).hash(h);
+        self.up.map(f32::to_bits).hash(h);
+        self.right.map(f32::to_bits).hash(h);
+        self.dither.hash(h);
+    }
 }
 
 /// Heights of the model seen from a direction (an orthographic depth map): a point is reachable
@@ -3249,6 +3291,10 @@ fn frame_key(cb: &Frame) -> u64 {
     // picture cached under the previous theme's colours is not shown (#5802).
     cb.hover_tint.map(f32::to_bits).hash(&mut h);
     cb.selection_tint.map(f32::to_bits).hash(&mut h);
+    match &cb.studio {
+        Some(s) => s.hash_into(&mut h),
+        None => 0u8.hash(&mut h),
+    }
     cb.outline.hash(&mut h);
     cb.ao_radius.to_bits().hash(&mut h);
     cb.ao_samples.hash(&mut h);
@@ -4095,7 +4141,8 @@ pub fn uniform_bytes(cb: &Frame, w: f32, h: f32, linear: bool, reversed: bool) -
     v.extend(cb.analysis_colors);
     v.extend([if reversed { 1.0 } else { 0.0 }, FACE_STEPS as f32, FACE_SLOPE, 0.0]);
     v.extend([cb.hover_tint[0], cb.hover_tint[1], cb.hover_tint[2], 0.0]);
-    v.extend([cb.selection_tint[0], cb.selection_tint[1], cb.selection_tint[2], 0.0]);
+    let mix = cb.studio.map_or(1.0, |s| s.selection_mix.clamp(0.0, 1.0));
+    v.extend([cb.selection_tint[0], cb.selection_tint[1], cb.selection_tint[2], mix]);
     v.extend([
         if cb.product_lights.is_some() { 1.0 } else { 0.0 },
         cb.product_lights.as_ref().map_or(0, |lights| lights.len().min(21)) as f32,
@@ -4105,6 +4152,17 @@ pub fn uniform_bytes(cb: &Frame, w: f32, h: f32, linear: bool, reversed: bool) -
     for index in 0..21 {
         let light = cb.product_lights.as_ref().and_then(|lights| lights.get(index)).copied().unwrap_or([0.0; 16]);
         v.extend(light.map(|value| if value.is_finite() { value } else { 0.0 }));
+    }
+    let finite = |x: f32, or: f32| if x.is_finite() { x } else { or };
+    match &cb.studio {
+        Some(s) => {
+            v.extend([1.0, finite(s.light, 1.0).clamp(0.0, 4.0), finite(s.reflections, 1.0).clamp(0.0, 4.0), if s.dither { 1.0 } else { 0.0 }]);
+            v.extend([finite(s.material[0], 0.7), finite(s.material[1], 0.7), finite(s.material[2], 0.7), finite(s.metalness, 0.0).clamp(0.0, 1.0)]);
+            v.extend([finite(s.roughness, 0.4).clamp(0.05, 1.0), finite(s.assigned_roughness, 0.5).clamp(0.05, 1.0), finite(s.ao_strength, 1.0).clamp(0.0, 1.0), 0.0]);
+            v.extend([finite(s.up[0], 0.0), finite(s.up[1], 0.0), finite(s.up[2], 1.0), 0.0]);
+            v.extend([finite(s.right[0], 1.0), finite(s.right[1], 0.0), finite(s.right[2], 0.0), 0.0]);
+        }
+        None => v.extend([0.0; 20]),
     }
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
@@ -4332,6 +4390,7 @@ mod tests {
             access: None,
             hover_tint: [0.0; 3],
             selection_tint: [0.0; 3],
+            studio: None,
             outline: false,
             eye: [0.0; 4],
             ao_radius: 0.0,
@@ -4723,6 +4782,7 @@ mod glass_tests {
             ssaa: 1.0,
             hover_tint: [0.0; 3],
             selection_tint: [0.0; 3],
+            studio: None,
         };
         let texture = |format, usage, sample_count| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -4892,6 +4952,7 @@ mod glass_tests {
             access: None,
             hover_tint: [0.0; 3],
             selection_tint: [0.0; 3],
+            studio: None,
             outline: false,
             eye: [0.0, 0.0, 100.0, 0.0],
             ao_radius: 0.0,
@@ -4957,6 +5018,54 @@ mod glass_tests {
         let moved = render_frame(&mut r, &device, &queue, &frame, true);
         assert!(r.cached.is_none(), "a changed view cannot show the cached picture");
         assert_ne!(first, moved, "the changed view is drawn");
+    }
+
+    /// Nuclear Graphite Studio shades the default material as satin metal and an assigned colour
+    /// as a dielectric of that colour, unlike the classic lights; the same scene without it is
+    /// drawn as before.
+    #[test]
+    fn the_studio_shades_the_default_material_and_keeps_other_colours() {
+        let Some((_, device, queue)) = crate::open_headless().ok() else { return };
+        let depth = crate::depth_format(&device, true);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut r = Renderer::new(&device, GpuTarget { format, depth: Some(depth), samples: 1, tess: false, oit: false }, None);
+        let scene = |rgb: [u8; 3]| {
+            let mut scene = GpuScene::default();
+            let c = scene.color([rgb[0], rgb[1], rgb[2], 255]);
+            for p in [[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [0.0, 5.0, 0.0]] {
+                scene.tri(p, [0.0, 0.3, 0.95], c);
+            }
+            scene
+        };
+        let studio = Studio {
+            light: 1.0,
+            reflections: 1.0,
+            dither: false,
+            material: [185.0 / 255.0, 184.0 / 255.0, 179.0 / 255.0],
+            metalness: 0.65,
+            roughness: 0.38,
+            assigned_roughness: 0.5,
+            ao_strength: 0.9,
+            up: [0.0, 1.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            selection_mix: 0.3,
+        };
+        let middle = |pixels: &[u8]| {
+            let i = (32 * 64 + 32) * 4;
+            pixels.get(i..i + 4).map(|p| [p[0], p[1], p[2]]).unwrap_or_default()
+        };
+        let mut draw = |rgb: [u8; 3], studio: Option<Studio>, key: u64| {
+            let mut frame = test_frame(scene(rgb), 1.0);
+            frame.key = key;
+            frame.studio = studio;
+            middle(&render_frame(&mut r, &device, &queue, &frame, true))
+        };
+        let classic = draw([185, 184, 179], None, 1);
+        let satin = draw([185, 184, 179], Some(studio), 2);
+        let red = draw([200, 40, 30], Some(studio), 3);
+        assert_ne!(classic, satin, "the studio changes the default material's shading: {classic:?} {satin:?}");
+        assert!(satin.iter().all(|c| (40..=235).contains(c)), "satin, neither black nor blown out: {satin:?}");
+        assert!(red[0] > red[1] + 40 && red[0] > red[2] + 40, "an assigned colour stays that colour: {red:?}");
     }
 
     /// A window pass of another kind (one sample, no depth) shows the same picture: the scene is

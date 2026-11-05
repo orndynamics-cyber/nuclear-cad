@@ -547,3 +547,72 @@ fn vertex_markers_follow_the_edges_display_mode() {
         assert!(front.iter().all(|(_, c)| Some(*c) == edge), "style {style}: markers in the edge colour");
     }
 }
+
+/// Nuclear Graphite Studio is the default view; its default material colours only bodies
+/// without an appearance, its ground is in the shadow layer only (never a body, never picked),
+/// and leaving the preset gives the classic look back.
+#[test]
+fn graphite_studio_is_the_default_and_keeps_assigned_colours() {
+    use crate::theme::{self, Tokens, ViewportBackground};
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    assert_eq!(app.preferences.viewport_background, ViewportBackground::NuclearStudio);
+    assert!(app.preferences.ambient_occlusion, "contact shading is on with the studio");
+    let look = app.preferences.studio_look().expect("the studio look is on by default");
+    theme::set_studio(Some(look));
+    assert_eq!(Tokens::get().body, theme::STUDIO_MATERIAL, "unassigned bodies get the satin default");
+    assert_eq!(Tokens::get().sel_edge, theme::STUDIO_SELECTION);
+    app.run("solid.box", json!({"length":40,"width":30,"height":20,"corner":[-20,-15,-10]})).unwrap();
+    app.cam.pitch = 0.5;
+    app.ui.ground_shadow = true;
+    let scene = build_scene(&app);
+    assert!(!scene.shadow.is_empty(), "the studio ground draws a shadow");
+    let (tris, _) = scene.shadow.as_chunks::<{ crate::gpu::TRI_SIZE }>();
+    let lowest = tris.iter().map(|t| f32::from_le_bytes(t[8..12].try_into().unwrap())).fold(f32::INFINITY, f32::min);
+    let highest = tris.iter().map(|t| f32::from_le_bytes(t[8..12].try_into().unwrap())).fold(f32::NEG_INFINITY, f32::max);
+    assert!(highest < -10.0 && lowest > -10.5, "the ground lies just under the body, not at the origin: {lowest}..{highest}");
+    app.ui.ground_shadow = false;
+    app.preferences.studio_ground = false;
+    theme::set_studio(app.preferences.studio_look());
+    assert!(build_scene(&app).shadow.is_empty(), "floor and shadow turn off independently");
+    app.preferences.viewport_background = ViewportBackground::Theme;
+    assert!(app.preferences.studio_look().is_none());
+    theme::set_studio(None);
+    assert_ne!(Tokens::get().body, theme::STUDIO_MATERIAL, "the classic look keeps the theme's body colour");
+}
+
+/// The backdrop is smooth (no step between neighbouring samples big enough to band), lighter
+/// behind and under the model than at the top, and flat at zero strength.
+#[test]
+fn graphite_studio_backdrop_is_smooth_and_lit_low() {
+    let at = |u: f32, v: f32| super::studio_backdrop_colour(u, v, 1.0);
+    let lum = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    assert!(lum(at(0.5, 0.85)) > lum(at(0.5, 0.02)) + 0.08, "the lower region is lit, the top dark");
+    assert!(lum(at(0.5, 0.5)) > lum(at(0.02, 0.98)), "the corners are darker than the middle");
+    for j in 0..60 {
+        for i in 0..80 {
+            let (u, v) = (i as f32 / 80.0, j as f32 / 60.0);
+            let (a, b, c) = (at(u, v), at(u + 1.0 / 80.0, v), at(u, v + 1.0 / 60.0));
+            assert!((lum(a) - lum(b)).abs() < 0.02 && (lum(a) - lum(c)).abs() < 0.02, "smooth at {u},{v}");
+        }
+    }
+    let flat = super::studio_backdrop_colour(0.3, 0.9, 0.0);
+    assert_eq!(flat, super::studio_backdrop_colour(0.8, 0.1, 0.0));
+}
+
+/// Saved preferences on the old default view move to the studio once; a chosen background stays.
+#[test]
+fn graphite_studio_migrates_only_the_untouched_default() {
+    use crate::theme::ViewportBackground;
+    let old = crate::prefs::lenient(&json!({"nuclear_appearance": 4, "viewport_background": "theme"}));
+    assert_eq!(old.viewport_background, ViewportBackground::NuclearStudio);
+    assert!(old.ambient_occlusion);
+    let chosen = crate::prefs::lenient(&json!({"nuclear_appearance": 4, "viewport_background": "black"}));
+    assert_eq!(chosen.viewport_background, ViewportBackground::Black);
+    let later = crate::prefs::lenient(&json!({"nuclear_appearance": 5, "viewport_background": "theme"}));
+    assert_eq!(later.viewport_background, ViewportBackground::Theme, "a later choice of From theme is kept");
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    app.load_prefs(&json!({"grid": true, "preferences": {"nuclear_appearance": 4}}).to_string());
+    assert!(!app.ui.show_grid, "the move hides the ground grid once");
+    app.load_prefs(&json!({"grid": true, "preferences": {"nuclear_appearance": 5}}).to_string());
+    assert!(app.ui.show_grid, "after that the grid is the user's choice");
+}

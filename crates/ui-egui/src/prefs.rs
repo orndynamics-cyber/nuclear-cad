@@ -479,7 +479,7 @@ fn window_page<const INDEX: usize>(ui: &mut egui::Ui, app: &mut SolveApp) {
 pub const THEMES: &[(&str, &str)] = &[("system", "System")];
 /// The theme files Follow System uses for a dark and a light system.
 /// The appearance settings' migration version (see [`lenient`]).
-pub const APPEARANCE_VERSION: u32 = 4;
+pub const APPEARANCE_VERSION: u32 = 5;
 pub const SYSTEM_DARK: &str = "nuclear-graphite";
 pub const SYSTEM_LIGHT: &str = "nuclear-light";
 
@@ -925,8 +925,24 @@ preference_settings! {
     window_system: String = "auto".into(), PAGE_GRAPHICS;
     /// Exact graphics adapter name; empty selects automatically on the next start.
     graphics_adapter: String = String::new(), PAGE_GRAPHICS;
-    /// Soft contact shading in the GPU viewport; optional and applied immediately.
-    ambient_occlusion: bool = false, PAGE_GRAPHICS;
+    /// Soft contact shading in the GPU viewport; optional and applied immediately. On by default
+    /// with Nuclear Graphite Studio (`lenient` turns it on once for preferences still on the old
+    /// default background); off restores the flat shading of earlier releases.
+    ambient_occlusion: bool = true, PAGE_GRAPHICS;
+    /// Nuclear Graphite Studio: how strong the backdrop's gradient and its light behind the model
+    /// are (0 flat, 1 the preset, up to 1.5).
+    studio_gradient: f32 = 1.0, PAGE_GRAPHICS => slider("prefs.studio_gradient", 0.0..=1.5, 0.05, percent, "prefs:studio_gradient");
+    /// Nuclear Graphite Studio: the studio light's intensity (1 the preset).
+    studio_light: f32 = 1.0, PAGE_GRAPHICS => slider("prefs.studio_light", 0.5..=1.5, 0.05, percent, "prefs:studio_light");
+    /// Nuclear Graphite Studio: a faint matte floor under the model, apart from its shadow.
+    studio_ground: bool = true, PAGE_GRAPHICS => check_id("prefs.studio_ground");
+    /// Nuclear Graphite Studio: the colour of bodies without an assigned appearance (`#rrggbb`),
+    /// a satin metal of `studio_metalness` and `studio_roughness`. Never written into designs.
+    studio_material: String = "#b9b8b3".into(), PAGE_GRAPHICS;
+    studio_metalness: f32 = 0.65, PAGE_GRAPHICS => slider("prefs.studio_metalness", 0.0..=1.0, 0.05, percent, "prefs:studio_metalness");
+    studio_roughness: f32 = 0.38, PAGE_GRAPHICS => slider("prefs.studio_roughness", 0.1..=1.0, 0.02, percent, "prefs:studio_roughness");
+    /// Nuclear Graphite Studio: occlusion samples and shadow detail for the graphics at hand.
+    studio_quality: crate::theme::StudioQuality = crate::theme::StudioQuality::Quality, PAGE_GRAPHICS;
     /// Optional schematic markings on threaded cylindrical walls; off for new and older preferences.
     cosmetic_threads: bool = false, PAGE_GRAPHICS;
     /// The grid turns to the upright origin plane facing a side view (#1470). Off by default: the
@@ -1006,7 +1022,7 @@ preference_settings! {
     toolbar_density: crate::toolbar::Density = crate::toolbar::Density::Nuclear, PAGE_INTERFACE;
     /// The 3D view's background, apart from the theme: the theme's own, a studio gradient, or a
     /// solid graphite, black, light grey or custom colour.
-    viewport_background: crate::theme::ViewportBackground = crate::theme::ViewportBackground::Theme, PAGE_INTERFACE;
+    viewport_background: crate::theme::ViewportBackground = crate::theme::ViewportBackground::NuclearStudio, PAGE_INTERFACE;
     /// The custom background colour, `#rrggbb`.
     viewport_custom: String = "#8a9099".into(), PAGE_INTERFACE;
     /// Recommended tools in the ribbon, learned from this computer's own use (`recommend`).
@@ -3214,8 +3230,49 @@ pub fn lenient(saved: &serde_json::Value) -> Prefs {
     if p.nuclear_appearance < 4 && p.toolbar_density == crate::toolbar::Density::Comfortable {
         p.toolbar_density = crate::toolbar::Density::Nuclear;
     }
+    // 5: Nuclear Graphite Studio. A view still on the old default background (From theme) moves
+    // to the studio once, with its contact shading; a background chosen otherwise is kept, and
+    // so is a later choice of From theme.
+    if p.nuclear_appearance < 5 && studio_migrates(saved) {
+        p.viewport_background = crate::theme::ViewportBackground::NuclearStudio;
+        p.ambient_occlusion = true;
+    }
     p.nuclear_appearance = APPEARANCE_VERSION;
     p
+}
+
+impl Prefs {
+    /// The Nuclear Graphite Studio look these preferences set, when the view uses it.
+    pub fn studio_look(&self) -> Option<crate::theme::StudioLook> {
+        if self.viewport_background != crate::theme::ViewportBackground::NuclearStudio {
+            return None;
+        }
+        let d = crate::theme::StudioLook::default();
+        let number = |x: f32, lo: f32, hi: f32, or: f32| if x.is_finite() { x.clamp(lo, hi) } else { or };
+        Some(crate::theme::StudioLook {
+            gradient: number(self.studio_gradient, 0.0, 1.5, d.gradient),
+            light: number(self.studio_light, 0.5, 1.5, d.light),
+            ground: self.studio_ground,
+            material: crate::theme::parse_hex(&self.studio_material).unwrap_or(d.material),
+            metalness: number(self.studio_metalness, 0.0, 1.0, d.metalness),
+            roughness: number(self.studio_roughness, 0.1, 1.0, d.roughness),
+            quality: self.studio_quality,
+        })
+    }
+}
+
+/// A 0..1 setting shown as a percentage (the studio sliders).
+fn percent(v: f64) -> String {
+    format!("{:.0}%", v * 100.0)
+}
+
+/// Saved preferences from before Nuclear Graphite Studio that still have the old default view:
+/// no background saved, or From theme, and contact shading never turned on.
+pub fn studio_migrates(saved: &serde_json::Value) -> bool {
+    let version = saved.get("nuclear_appearance").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let background = saved.get("viewport_background").and_then(serde_json::Value::as_str).unwrap_or("theme");
+    let ao = saved.get("ambient_occlusion").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    version < 5 && background == "theme" && !ao
 }
 
 fn lenient_inner(saved: &serde_json::Value) -> Prefs {
@@ -3267,7 +3324,24 @@ pub fn set(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::Valu
     if let Some(v) = p.get("viewport_background")
         && v.as_str().and_then(crate::theme::ViewportBackground::from_id).is_none()
     {
-        return Err("`viewport_background` must be theme, studio, graphite, black, light_gray or custom".into());
+        return Err("`viewport_background` must be nuclear_studio, theme, studio, graphite, black, light_gray or custom".into());
+    }
+    if let Some(v) = p.get("studio_material")
+        && v.as_str().and_then(crate::theme::parse_hex).is_none()
+    {
+        return Err("`studio_material` must be a colour as #rrggbb".into());
+    }
+    if let Some(v) = p.get("studio_quality")
+        && v.as_str().and_then(crate::theme::StudioQuality::from_id).is_none()
+    {
+        return Err("`studio_quality` must be performance, balanced or quality".into());
+    }
+    for (key, range) in [("studio_gradient", 0.0..=1.5), ("studio_light", 0.5..=1.5), ("studio_metalness", 0.0..=1.0), ("studio_roughness", 0.1..=1.0)] {
+        if let Some(v) = p.get(key)
+            && !v.as_f64().is_some_and(|x| range.contains(&x))
+        {
+            return Err(format!("`{key}` must be a number from {} to {}", range.start(), range.end()));
+        }
     }
     if let Some(v) = p.get("viewport_custom")
         && v.as_str().and_then(crate::theme::parse_hex).is_none()

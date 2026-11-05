@@ -1289,20 +1289,50 @@ fn measure_line(app: &SolveApp, painter: &egui::Painter, proj: &Proj, r: &serde_
     if !sa.is_finite() || !sb.is_finite() {
         return;
     }
-    painter.line_segment([sa, sb], Stroke::new(2.0, t.manipulator));
-    for s in [sa, sb] {
-        painter.circle(s, 3.5, t.manipulator, Stroke::new(1.0, Color32::WHITE));
+    let studio = crate::theme::studio().is_some();
+    if studio {
+        // Nuclear Graphite Studio's callout: a fine orange dimension with small end ticks.
+        painter.line_segment([sa, sb], Stroke::new(1.5, crate::theme::STUDIO_SELECTION));
+        for s in [sa, sb] {
+            painter.circle(s, 2.75, crate::theme::STUDIO_SELECTION, Stroke::new(1.0, crate::theme::STUDIO_ANNOTATION_BG));
+        }
+    } else {
+        painter.line_segment([sa, sb], Stroke::new(2.0, t.manipulator));
+        for s in [sa, sb] {
+            painter.circle(s, 3.5, t.manipulator, Stroke::new(1.0, Color32::WHITE));
+        }
     }
     pick_numbers(painter, sa, sb);
-    let mid = sa + (sb - sa) * 0.5 + vec2(10.0, -14.0);
-    let galley = painter.layout_no_wrap(crate::prefs::show_mm(app, d, 1), egui::FontId::proportional(crate::theme::Tokens::get().font_label), t.text);
-    let rect = egui::Rect::from_min_size(mid, galley.size() + vec2(10.0, 6.0));
+    let centre = sa + (sb - sa) * 0.5;
+    let mid = centre + if studio { vec2(22.0, -30.0) } else { vec2(10.0, -14.0) };
+    let text = if studio { crate::theme::STUDIO_ANNOTATION_TEXT } else { t.text };
+    let galley = painter.layout_no_wrap(crate::prefs::show_mm(app, d, 1), egui::FontId::proportional(crate::theme::Tokens::get().font_label), text);
+    let rect = egui::Rect::from_min_size(mid, galley.size() + if studio { vec2(16.0, 8.0) } else { vec2(10.0, 6.0) });
     crate::scenario::publish_target("measure:label", rect);
     if app.preferences.measure_axis_distances {
         measure_components(app, painter, proj, a, b, rect);
     }
+    if studio {
+        studio_callout(painter, rect, centre, galley);
+        return;
+    }
     painter.rect(rect, t.radius_sm.saturating_sub(1), t.overlay, t.control_border_stroke(t.border), egui::StrokeKind::Inside);
     painter.galley(rect.min + vec2(5.0, 3.0), galley, t.text);
+}
+
+/// Nuclear Graphite Studio's in-view annotation: a compact graphite box with a thin neutral
+/// border and a small radius, light text, a short orange accent at its side, and a fine leader
+/// line to what it measures (`anchor`). The text is always the measured value it is given.
+pub(crate) fn studio_callout(painter: &egui::Painter, rect: egui::Rect, anchor: Pos2, galley: std::sync::Arc<egui::Galley>) {
+    let border = Color32::from_rgb(0x5c, 0x63, 0x6a);
+    let near = egui::pos2(anchor.x.clamp(rect.left(), rect.right()), anchor.y.clamp(rect.top(), rect.bottom()));
+    if anchor.distance(near) > 2.0 {
+        painter.line_segment([anchor, near], Stroke::new(1.0, border));
+    }
+    painter.rect(rect, 3.0, crate::theme::STUDIO_ANNOTATION_BG.gamma_multiply(0.96), Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    let accent = egui::Rect::from_min_max(rect.min + vec2(1.0, 4.0), egui::pos2(rect.left() + 3.0, rect.bottom() - 4.0));
+    painter.rect_filled(accent, 1.0, crate::theme::STUDIO_SELECTION);
+    painter.galley(rect.min + vec2(9.0, 4.0), galley, crate::theme::STUDIO_ANNOTATION_TEXT);
 }
 
 /// "1" and "2" beside the measured line's ends (#6020), as the panel lists the picks: each just

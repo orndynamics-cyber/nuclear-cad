@@ -277,6 +277,7 @@ pub mod space_mouse_offer;
 pub mod stand_up;
 mod status_bar;
 pub mod storage_ui;
+mod studio_ground;
 #[cfg(test)]
 mod sweep_dialog_tests;
 pub(crate) mod test_boat;
@@ -949,6 +950,14 @@ impl SolveApp {
         .to_string()
     }
 
+    /// A first launch, with no saved preferences: Nuclear Graphite Studio shows the model on its
+    /// backdrop without the ground grid (View › Grid turns it on; sketches always have theirs).
+    pub fn first_run_defaults(&mut self) {
+        if self.preferences.viewport_background == theme::ViewportBackground::NuclearStudio {
+            self.ui.show_grid = false;
+        }
+    }
+
     /// Restore preferences saved with [`SolveApp::prefs`].
     pub fn load_prefs(&mut self, prefs: &str) {
         let Ok(v) = serde_json::from_str::<Value>(prefs) else { return };
@@ -1007,6 +1016,11 @@ impl SolveApp {
         }
         if let Some(t) = v.get("toolbar") {
             self.toolbar_custom.load(t);
+        }
+        // Moving to Nuclear Graphite Studio hides the ground grid once (the studio shows the
+        // model on its backdrop); View › Grid brings it back, and sketches keep their grid.
+        if v.get("preferences").filter(|p| p.is_object()).is_some_and(prefs::studio_migrates) {
+            self.ui.show_grid = false;
         }
         if let Some(mut p) = v.get("preferences").filter(|p| p.is_object()).map(prefs::lenient) {
             if !prefs::MSAA.contains(&p.msaa) {
@@ -2381,6 +2395,7 @@ impl SolveApp {
         // The view's own dark or light only changes tokens, not egui's visuals: no restyle.
         theme::set_viewport_dark(self.viewport_side());
         theme::set_viewport_background(self.preferences.viewport_background.colors(&self.preferences.viewport_custom));
+        theme::set_studio(self.preferences.studio_look());
         // A short window gets the compact ribbon whatever the preference: the view keeps its room.
         let short = ctx.content_rect().height() < toolbar::SHORT_WINDOW;
         toolbar::set_density(if short { toolbar::Density::Compact } else { self.preferences.toolbar_density });

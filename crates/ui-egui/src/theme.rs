@@ -34,6 +34,9 @@ thread_local! {
     /// The 3D view's own background ([`ViewportBackground`]), top and bottom, per thread like
     /// the rest. `None`: the theme's.
     static VIEWPORT_BG: Cell<Option<(Color32, Color32)>> = const { Cell::new(None) };
+    /// Nuclear Graphite Studio ([`StudioLook`]), per thread like the rest. `None`: the classic
+    /// look (the theme's background and the fixed lights).
+    static STUDIO: Cell<Option<StudioLook>> = const { Cell::new(None) };
 }
 
 /// Three structural border levels plus independent content and control outlines.
@@ -491,7 +494,10 @@ impl<'de> Deserialize<'de> for ViewportTheme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewportBackground {
+    /// Nuclear Graphite Studio, the default: the graphite studio backdrop with its own lighting,
+    /// satin default material, ground shadow and edge and selection styling ([`StudioLook`]).
     #[default]
+    NuclearStudio,
     Theme,
     Studio,
     Graphite,
@@ -501,7 +507,8 @@ pub enum ViewportBackground {
 }
 
 impl ViewportBackground {
-    pub const ALL: [ViewportBackground; 6] = [
+    pub const ALL: [ViewportBackground; 7] = [
+        ViewportBackground::NuclearStudio,
         ViewportBackground::Theme,
         ViewportBackground::Studio,
         ViewportBackground::Graphite,
@@ -513,6 +520,7 @@ impl ViewportBackground {
     /// The saved value (`ui.prefs` `viewport_background`).
     pub fn id(self) -> &'static str {
         match self {
+            ViewportBackground::NuclearStudio => "nuclear_studio",
             ViewportBackground::Theme => "theme",
             ViewportBackground::Studio => "studio",
             ViewportBackground::Graphite => "graphite",
@@ -529,6 +537,7 @@ impl ViewportBackground {
     /// Its name in the Preferences (a message id).
     pub fn label_id(self) -> &'static str {
         match self {
+            ViewportBackground::NuclearStudio => "prefs.viewport_bg_nuclear_studio",
             ViewportBackground::Theme => "prefs.viewport_bg_theme",
             ViewportBackground::Studio => "prefs.viewport_bg_studio",
             ViewportBackground::Graphite => "prefs.viewport_bg_graphite",
@@ -543,6 +552,7 @@ impl ViewportBackground {
     pub fn colors(self, custom: &str) -> Option<(Color32, Color32)> {
         let solid = |c: Color32| Some((c, c));
         match self {
+            ViewportBackground::NuclearStudio => Some((STUDIO_UPPER, STUDIO_GROUND)),
             ViewportBackground::Theme => None,
             ViewportBackground::Studio => Some((Color32::from_rgb(0x30, 0x35, 0x3c), Color32::from_rgb(0x16, 0x18, 0x1b))),
             ViewportBackground::Graphite => solid(Color32::from_rgb(0x2a, 0x2e, 0x34)),
@@ -551,6 +561,111 @@ impl ViewportBackground {
             ViewportBackground::Custom => solid(parse_hex(custom).unwrap_or(Color32::from_rgb(0x8a, 0x90, 0x99))),
         }
     }
+}
+
+/// Nuclear Graphite Studio's colour roles (sRGB), tuned against the approved reference render.
+pub const STUDIO_UPPER: Color32 = Color32::from_rgb(0x17, 0x1b, 0x1e);
+pub const STUDIO_OUTER: Color32 = Color32::from_rgb(0x20, 0x25, 0x29);
+pub const STUDIO_CENTRAL: Color32 = Color32::from_rgb(0x30, 0x36, 0x3b);
+pub const STUDIO_LOWER: Color32 = Color32::from_rgb(0x48, 0x4e, 0x53);
+pub const STUDIO_GROUND: Color32 = Color32::from_rgb(0x34, 0x39, 0x3e);
+pub const STUDIO_SELECTION: Color32 = Color32::from_rgb(0xff, 0x7a, 0x18);
+pub const STUDIO_ANNOTATION_TEXT: Color32 = Color32::from_rgb(0xe7, 0xe9, 0xeb);
+pub const STUDIO_ANNOTATION_BG: Color32 = Color32::from_rgb(0x20, 0x25, 0x29);
+/// The satin silver-grey given to bodies without an assigned appearance.
+pub const STUDIO_MATERIAL: Color32 = Color32::from_rgb(0xb9, 0xb8, 0xb3);
+
+/// How hard the studio look works (Preferences › Graphics › Rendering quality): fewer occlusion
+/// samples and a coarser ground shadow on slower graphics. Geometry is the same at every level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudioQuality {
+    Performance,
+    Balanced,
+    #[default]
+    Quality,
+}
+
+impl StudioQuality {
+    pub const ALL: [StudioQuality; 3] = [StudioQuality::Performance, StudioQuality::Balanced, StudioQuality::Quality];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            StudioQuality::Performance => "performance",
+            StudioQuality::Balanced => "balanced",
+            StudioQuality::Quality => "quality",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<StudioQuality> {
+        StudioQuality::ALL.into_iter().find(|q| q.id() == id)
+    }
+
+    pub fn label_id(self) -> &'static str {
+        match self {
+            StudioQuality::Performance => "prefs.studio_quality_performance",
+            StudioQuality::Balanced => "prefs.studio_quality_balanced",
+            StudioQuality::Quality => "prefs.studio_quality_quality",
+        }
+    }
+
+    /// Ambient occlusion samples per pixel: a still picture, and while the view moves.
+    pub fn ao_samples(self) -> (u32, u32) {
+        match self {
+            StudioQuality::Performance => (12, 4),
+            StudioQuality::Balanced => (20, 6),
+            StudioQuality::Quality => (32, 8),
+        }
+    }
+
+    /// Cells across the ground shadow's footprint map.
+    pub fn shadow_cells(self) -> usize {
+        match self {
+            StudioQuality::Performance => 48,
+            StudioQuality::Balanced => 72,
+            StudioQuality::Quality => 96,
+        }
+    }
+}
+
+/// From saved preferences: an unknown value is the default.
+impl<'de> Deserialize<'de> for StudioQuality {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(v.as_str().and_then(StudioQuality::from_id).unwrap_or_default())
+    }
+}
+
+/// The Nuclear Graphite Studio look as the preferences set it, for the frame being drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioLook {
+    /// How strong the backdrop's gradient and its light behind the model are (0: flat, 1: preset).
+    pub gradient: f32,
+    /// Studio light (1: preset).
+    pub light: f32,
+    /// A faint matte floor under the model.
+    pub ground: bool,
+    /// The colour of bodies without an assigned appearance, and its metal/roughness.
+    pub material: Color32,
+    pub metalness: f32,
+    pub roughness: f32,
+    pub quality: StudioQuality,
+}
+
+impl Default for StudioLook {
+    fn default() -> Self {
+        StudioLook { gradient: 1.0, light: 1.0, ground: true, material: STUDIO_MATERIAL, metalness: 0.65, roughness: 0.38, quality: StudioQuality::Quality }
+    }
+}
+
+/// Turn the studio look on (`Some`) or off for this thread's frames.
+pub fn set_studio(look: Option<StudioLook>) {
+    STUDIO.set(look);
+}
+
+/// The studio look, when the view uses it.
+pub fn studio() -> Option<StudioLook> {
+    STUDIO.get()
 }
 
 /// From saved preferences: an unknown value is Theme.
@@ -996,6 +1111,29 @@ impl Tokens {
             self.grid = mid.lerp_to_gamma(ink, 0.09);
             self.grid_major = mid.lerp_to_gamma(ink, 0.17);
         }
+        if let Some(look) = STUDIO.get() {
+            self.with_studio(look)
+        } else {
+            self
+        }
+    }
+
+    /// Nuclear Graphite Studio's view colours: the satin default material, restrained dark-grey
+    /// edges, the orange selection language (a crisp edge, a faint tint), a hover that is lighter
+    /// and distinct from it, and a grid fainter on the graphite backdrop.
+    fn with_studio(mut self, look: StudioLook) -> Tokens {
+        self.body = look.material;
+        self.body_edge = Color32::from_rgb(0x4a, 0x4f, 0x55);
+        self.sel_edge = STUDIO_SELECTION;
+        self.sel_edge_rim = Color32::from_rgb(0x5a, 0x2c, 0x0c);
+        self.sel_face = STUDIO_SELECTION;
+        self.body_selected = STUDIO_SELECTION;
+        self.hover_edge = Color32::from_rgb(0xff, 0xb4, 0x7a);
+        self.hover_edge_halo = Color32::from_rgb(0x2a, 0x2e, 0x33);
+        self.hover_face_lift = 16;
+        self.sel_vertex = STUDIO_SELECTION;
+        self.grid = STUDIO_CENTRAL.lerp_to_gamma(Color32::WHITE, 0.05);
+        self.grid_major = STUDIO_CENTRAL.lerp_to_gamma(Color32::WHITE, 0.11);
         self
     }
 

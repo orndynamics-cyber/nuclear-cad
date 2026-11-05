@@ -382,6 +382,12 @@ One setting per line, sorted by name. A change that adds a setting adds its own 
 - `stand_up_unknown` (`note` (default: a file whose header names no program known to save Y up and whose bodies seem to lie on their back (their flat area across Y outweighs their flat area facing down Z) gets a small note over the view, "Did this part open the wrong way up?", with Stand it up, Don't ask again and Close as the handles `stand_up:stand`, `stand_up:never` and `stand_up:dismiss`; it goes by itself after 10 seconds and never blocks input), `ask` (the "Stand this part up?" dialog for every file from another program, SolidWorks too, without looking at how it rests, as before #7717), `off` (no offer); otherwise a SolidWorks file gets the dialog, or the note when its bodies clearly stand on Z already)
 - `status_bar` (default false: a thin bar along the window's bottom edge, below History, handle `status:bar`: what is being edited (`status:editing`), the open sketch's state in its colour (`status:sketch`) and the design's units (`status:units`, a click opens the Units menu, whose rows run `document.units`); the sketch's state then leaves the view's top-left corner, #7243)
 - `step_values` (default false: Up/Down and the wheel step a plain number in a focused value field)
+- `studio_gradient` (0 to 1.5, default 1: how strong Nuclear Graphite Studio's backdrop gradient and its light behind the model are; 0 is flat graphite)
+- `studio_ground` (default true: a faint lit floor under the model in Nuclear Graphite Studio; the shadow is `ground_shadow` in `ui.set`)
+- `studio_light` (0.5 to 1.5, default 1: Nuclear Graphite Studio's light)
+- `studio_material` (`#rrggbb`, default `#b9b8b3`: the satin colour Nuclear Graphite Studio gives bodies without an assigned appearance; never saved into designs)
+- `studio_metalness` (0 to 1, default 0.65) and `studio_roughness` (0.1 to 1, default 0.38): that default material's finish
+- `studio_quality` (`performance`, `balanced`, `quality` (default): Nuclear Graphite Studio's occlusion samples and ground shadow detail)
 - `theme` (`dark`, `light`, `system` or a theme file's id: a built-in one such as `gruvbox-dark`, or an imported one; the reply's `theme_ids` lists them)
 - `theme_export: true` (the reply's `theme_file` is the theme on now as a complete file; see [colour themes](book/src/guide/ui-tour.md#colour-themes))
 - `theme_follow` (desktop only, default `""`: a `solidcraft-theme/1` file's path to follow as the theme, reloaded within about a second whenever it changes and when the window gains the focus; the file is read at once, and a file that doesn't read keeps the last good theme; `""` stops following, as does setting `theme`; in the browser it is an error; the launch flag `--theme-file PATH` follows a file for one run without saving it; the reply's `theme_followed` is the path followed now or null, and `theme_follow_error` why its last read was not applied, or null)
@@ -394,6 +400,7 @@ One setting per line, sorted by name. A change that adds a setting adds its own 
 - `ui_scale`
 - `up_axis` (`z`, `y`)
 - `view_confirm_corner` (default false: while a dialog or a sketch is open, a check and a cross at the view's top right, handles `view:confirm:ok` and `view:confirm:cancel`, do what the dialog's OK and Cancel do, or Finish Sketch and Cancel Sketch; the axis view or cube moves down below them, #6709)
+- `viewport_background` (`nuclear_studio` (default: Nuclear Graphite Studio, with its own lighting, default material, ground shadow and edge and selection styling), `theme`, `studio`, `graphite`, `black`, `light_gray`, `custom`)
 - `viewport_theme` (`theme` (default: the theme's own), `light`, `dark`: the 3D view in the Light or Dark theme's colours whatever the window uses, #4146)
 - `window_system` (Linux: `auto` (default: XWayland whenever there is an X display, native Wayland on niri), `wayland`, `x11`; saved in `graphics.json`, applies at the next start; `SOLIDCRAFT_WAYLAND` overrides it)
 - `zoom_reverse`

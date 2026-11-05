@@ -2010,6 +2010,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let c = Tokens::get().body_selected;
                 [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0]
             },
+            // The product preview is lit by its own lights.
+            studio: None,
         });
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
         Ok(())
