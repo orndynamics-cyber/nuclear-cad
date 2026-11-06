@@ -780,6 +780,10 @@ fn content(app: &mut SolveApp, ui: &mut egui::Ui, action: &mut Option<FileAction
             }
             ui.add_space(t.space_6);
             FileView::subtitle(ui, hint);
+            if app.home.section == Section::Start {
+                ui.add_space(t.space_6);
+                crate::nuclear_tools::start::promises(ui);
+            }
             ui.add_space(t.file_section_gap);
             if let Some((message, _, true)) = &app.status {
                 ui_kit::text(ui, message, ui_kit::Text::Error("home_status"));

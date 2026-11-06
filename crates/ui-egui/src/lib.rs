@@ -119,6 +119,7 @@ mod menu_tests;
 pub(crate) mod mesh_lod;
 pub mod messages;
 pub(crate) mod motion;
+pub mod nuclear_tools;
 pub mod occurrence_drag;
 #[cfg(test)]
 mod pattern_arrow_tests;
@@ -520,6 +521,8 @@ pub struct SolveApp {
     /// The Crash Reports window.
     pub crashes: crash_ui::CrashUi,
     pub problems: problems_ui::ProblemsUi,
+    /// Nuclear's making tools' windows (print check, drawing, tool path, stress, timings).
+    pub tools: nuclear_tools::Tools,
     /// The update check and its window (`update`).
     pub updater: update::Updater,
     /// Safari's steps for installing the web app, while their window is open (`install`).
@@ -744,6 +747,7 @@ impl SolveApp {
             messages: messages::Messages::default(),
             crashes: crash_ui::CrashUi::default(),
             problems: problems_ui::ProblemsUi::default(),
+            tools: nuclear_tools::Tools::default(),
             updater: update::Updater::default(),
             install_steps: None,
             toolbar_custom: toolbar_custom::ToolbarCustom::default(),
@@ -1709,6 +1713,10 @@ impl SolveApp {
         }
         if id == "assembly.bom" {
             bom_panel::open(self);
+            return;
+        }
+        if nuclear_tools::opens(id) {
+            nuclear_tools::open(self, id);
             return;
         }
         if id == "sketch.finish" {

@@ -7,6 +7,8 @@ mod meshes;
 mod progress;
 #[path = "view_dxf_projection.rs"]
 mod projection;
+#[path = "drawing_sheet.rs"]
+pub(super) mod sheet;
 #[path = "view_dxf_sketch.rs"]
 pub(super) mod sketch;
 

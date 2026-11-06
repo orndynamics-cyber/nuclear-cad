@@ -162,6 +162,23 @@ impl SolveApp {
         r
     }
 
+    /// Stop waiting for what computes off the window thread (the computing toast's Cancel): the
+    /// command, the commands queued behind it and a delete's check are dropped, so the design
+    /// stays as it was. Their worker runs on to its end and its result is thrown away.
+    pub(crate) fn cancel_computing(&mut self) {
+        let any = self.deferred.is_some() || self.delete_check.is_some() || self.pending_feature_edit.is_some();
+        self.deferred = None;
+        self.deferred_queue.clear();
+        self.delete_check = None;
+        if let Some(pending) = &mut self.pending_feature_edit {
+            pending.cancel();
+        }
+        self.pending_feature_edit = None;
+        if any {
+            self.set_status(crate::i18n::tr("tools.perf.cancelled").to_string(), false);
+        }
+    }
+
     /// Since when a command, or a delete's check, has been computing off the window thread (ms),
     /// if one is.
     pub fn computing_since(&self) -> Option<f64> {
