@@ -25,6 +25,7 @@ pub mod licences;
 pub mod occurrences;
 pub mod params;
 pub mod product_scene;
+pub mod recognize;
 pub mod recovery;
 pub mod render_jobs;
 pub mod render_lights;

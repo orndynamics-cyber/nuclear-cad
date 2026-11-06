@@ -3154,6 +3154,10 @@ pub(crate) fn dialog_pick(app: &mut SolveApp, hit: &Hit, sel: Sel) {
         return;
     }
     let sel = crate::dialogs_move::from_shown(app, sel);
+    // A reference pick, or a click that rejects (or restores) a suggested edge.
+    if crate::edge_suggest::take_pick(app, &sel) {
+        return;
+    }
     let Some(mut d) = app.dialog.take() else { return };
     // With holes moving by clicking (Preferences), a Single hole picked again on its face moves there.
     if app.preferences.hole_moves && crate::hole_place::pick_moves(&mut d, &app.session, &sel) {
@@ -3234,6 +3238,66 @@ struct EdgeColours {
 impl EdgeColours {
     fn new(sc: &mut GpuScene, core: Color32, halo: Color32) -> EdgeColours {
         EdgeColours { halo: sc.color(c4(halo)), core: sc.color(c4(core)), hidden: sc.color(c4(core.gamma_multiply(0.45))) }
+    }
+}
+
+/// Suggested edges (cyan, dashed), rejected ones (faint, dashed) and accepted groups the radius
+/// cannot build (the error colour), drawn as edges are: with depth, so what the model hides
+/// stays hidden. The dash follows the zoom (`size`); the geometry does not.
+fn suggestion_lines(sc: &mut GpuScene, app: &SolveApp, size: f64) {
+    let lines = crate::edge_suggest::overlay(app);
+    if lines.is_empty() {
+        return;
+    }
+    let t = Tokens::view();
+    let dash = (size * 0.035).max(1e-6);
+    for (line, look) in lines {
+        let (core, width, dashed) = match look {
+            crate::edge_suggest::Look::Suggested => (t.sel_suggest, 3.0, true),
+            crate::edge_suggest::Look::Rejected => (t.text_dim, 1.6, true),
+            crate::edge_suggest::Look::Failing => (t.error, 3.5, false),
+        };
+        let cols = EdgeColours::new(sc, core, t.hover_edge_halo);
+        let normals: Vec<[[f32; 3]; 2]> = Vec::new();
+        if !dashed {
+            edge_lines(sc, &line, cols, width, &normals);
+            continue;
+        }
+        // Dashes along the polyline: on for one dash, off for half of one.
+        let mut pieces: Vec<Vec3> = Vec::new();
+        let mut on = true;
+        let mut left = dash;
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = a.dist(b);
+            let mut s = 0.0;
+            while s < len {
+                let step = (len - s).min(left);
+                let (p, q) = (a.lerp(b, s / len), a.lerp(b, (s + step) / len));
+                if on {
+                    if pieces.last().is_none_or(|l| l.dist(p) > 1e-12) {
+                        if pieces.len() > 1 {
+                            edge_lines(sc, &pieces, cols, width, &normals);
+                        }
+                        pieces = vec![p];
+                    }
+                    pieces.push(q);
+                }
+                s += step;
+                left -= step;
+                if left <= 1e-12 {
+                    if on && pieces.len() > 1 {
+                        edge_lines(sc, &pieces, cols, width, &normals);
+                        pieces.clear();
+                    }
+                    on = !on;
+                    left = if on { dash } else { dash * 0.5 };
+                }
+            }
+        }
+        if on && pieces.len() > 1 {
+            edge_lines(sc, &pieces, cols, width, &normals);
+        }
     }
 }
 
@@ -3738,6 +3802,7 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
     // A round edge or face under the cursor (or picked) in an axis input shows its axis, and a
     // circle in a point input its centre, as construction geometry. The axis runs through the
     // solid it belongs to, so it is drawn over the model.
+    suggestion_lines(&mut sc, app, size);
     let (round_axes, round_centres) = round_pick_feedback(app);
     let construction = sc.color(c4(t.construction_geom));
     for (a, b) in round_axes {

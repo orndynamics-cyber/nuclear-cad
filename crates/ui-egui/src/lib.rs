@@ -60,6 +60,7 @@ pub mod documents;
 pub mod drag_extrude;
 pub mod drag_snap;
 pub mod easyprint_ui;
+mod edge_suggest;
 pub mod edit_clipboard;
 pub mod edit_in_place;
 mod feature_edit;

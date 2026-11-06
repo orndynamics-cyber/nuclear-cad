@@ -943,6 +943,8 @@ pub struct Tokens {
     /// Hovered edge: dark core with a light halo.
     pub hover_edge: Color32,
     pub hover_edge_halo: Color32,
+    /// Suggested (not yet confirmed) edges and faces: a cyan distinct from the selection colour.
+    pub sel_suggest: Color32,
     /// How much lighter a hovered face is (grey levels).
     pub hover_face_lift: u8,
     /// Selected profile fill and outline.
@@ -1164,6 +1166,7 @@ impl Tokens {
             sel_edge_rim: view.sel_edge_rim,
             hover_edge: view.hover_edge,
             hover_edge_halo: view.hover_edge_halo,
+            sel_suggest: view.sel_suggest,
             hover_face_lift: view.hover_face_lift,
             sel_profile: view.sel_profile,
             sel_profile_edge: view.sel_profile_edge,
