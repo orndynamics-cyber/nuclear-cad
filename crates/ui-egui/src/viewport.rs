@@ -4381,6 +4381,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     analysis_legend(app, &painter, overlay_rect);
     crate::frame_rate::paint(app, ui, &painter, overlay_rect);
     crate::selection_info::paint(app, ui, &painter, overlay_rect);
+    crate::nuclear_tools::paint(app, &painter, |p| proj.to_screen(p));
     crate::problems_ui::paint_focus(app, &painter, |p| proj.to_screen(p));
     crate::problems_ui::paint_badge(app, ui, &painter, rect);
 
@@ -5107,7 +5108,19 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     if let Some(since) = app.computing_since() {
         let seconds = ((crate::now_ms() - since) / 1000.0).floor().max(0.0);
         let text = crate::i18n::format("dialog.computing", &[("seconds", &format!("{seconds:.0}"))]);
-        if let Some(r) = paint_toast(ui, free, text, false, true) {
+        // After a second, a Cancel that leaves the design as it was (R1).
+        let cancel = crate::i18n::tr("ui.cancel").to_string();
+        let actions: Vec<(&str, ToastKind)> = if seconds >= 1.0 { vec![(cancel.as_str(), ToastKind::Secondary)] } else { Vec::new() };
+        let painted = paint_toast_with(ui, free, text, ToastLead::Spinner, &actions);
+        if let Some((_, Some(0), _)) = &painted {
+            app.cancel_computing();
+        }
+        if let Some((_, _, buttons)) = &painted
+            && let Some(b) = buttons.first()
+        {
+            crate::scenario::publish_handle("toast:computing:cancel", b.center());
+        }
+        if let Some(r) = painted.map(|(r, _, _)| r) {
             obstacles.push(r);
             crate::scenario::publish_rect("toast:computing", r);
             if app.status.is_none() {

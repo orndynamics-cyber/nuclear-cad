@@ -972,6 +972,20 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
     // A file loading into the window keeps the tabs as they are (dragging still moves it).
     let idle = !app.file_load.busy();
     crate::scenario::publish_handle("tab:new", pr.center());
+    // How long ago the design in front was saved, beside the tabs while the status bar (which
+    // shows it too) is off.
+    if !crate::status_bar::shown(app)
+        && let Some((text, unsaved)) = crate::nuclear_tools::start::saved_text(app)
+    {
+        let colour = if unsaved { t.warning } else { t.text_dim };
+        let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(t.font_label), colour);
+        let at = pos2(pr.right() + t.space_8, r.center().y - galley.size().y / 2.0);
+        if at.x + galley.size().x <= x1 {
+            let rect = Rect::from_min_size(at, galley.size());
+            ui.painter().galley(at, galley, colour);
+            crate::scenario::publish_target("tab:saved", rect);
+        }
+    }
     if presp.on_hover_text(app.tr("ui.start_page")).clicked() && idle {
         app.home.show(app.session.revision);
     }

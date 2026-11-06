@@ -133,3 +133,20 @@ fn hostile_parameters() {
         assert!(s.execute("timeline.fix", &p).is_err(), "{p}");
     }
 }
+
+/// Timings list the features slowest first, with their share of the whole.
+#[test]
+fn timings_list_the_slowest_first() {
+    let mut s = plate_with_big_fillet();
+    let r = run(&mut s, "timeline.timings", json!({}));
+    let rows = r["features"].as_array().unwrap();
+    assert!(!rows.is_empty(), "{r}");
+    let ms: Vec<f64> = rows.iter().filter_map(|x| x["ms"].as_f64()).collect();
+    assert!(ms.windows(2).all(|w| w[0] >= w[1]), "{r}");
+    let share: f64 = rows.iter().filter_map(|x| x["share"].as_f64()).sum();
+    assert!(share <= 1.0 + 1e-9, "{r}");
+    assert_eq!(run(&mut s, "timeline.timings", json!({"limit": 1}))["features"].as_array().unwrap().len(), 1);
+    for p in [json!({"limit": 0}), json!({"limit": 1.5}), json!({"limit": "all"}), json!({"bogus": 1})] {
+        assert!(s.execute("timeline.timings", &p).is_err(), "{p}");
+    }
+}

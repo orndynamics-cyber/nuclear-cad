@@ -9,8 +9,12 @@ use crate::i18n;
 /// The commands that have help text. Each one needs a `help.<id>` message in the catalogs.
 pub const DOCUMENTED: &[&str] = &[
     "appearance.assign",
+    "cam.toolpath",
     "component.finish_edit",
     "face.delete",
+    "file.export_drawing",
+    "inspect.print_check",
+    "inspect.stress",
     "material.assign",
     "parameters.change",
     "pointcloud.insert",
@@ -39,6 +43,7 @@ pub const DOCUMENTED: &[&str] = &[
     "timeline.compute_all",
     "timeline.delete",
     "timeline.play",
+    "timeline.timings",
 ];
 
 /// The help for `command` in the current language, when it has any.

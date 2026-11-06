@@ -169,6 +169,11 @@ fn paint(app: &mut SolveApp, ui: &mut egui::Ui, contents: &Contents) {
     if let Some(editing) = &contents.editing {
         items.push(("status:editing", editing.clone(), t.text_dim, None));
     }
+    // How long ago the design was saved, or that it has unsaved changes (a dot in the warning
+    // colour then).
+    if let Some((text, unsaved)) = crate::nuclear_tools::start::saved_text(app) {
+        items.push(("status:saved", text, t.text_dim, unsaved.then_some(t.warning)));
+    }
     for (handle, text, colour, dot) in items {
         let galley = painter.layout_no_wrap(text.clone(), font.clone(), colour);
         let dot_width = if dot.is_some() { t.space_8 + t.space_6 } else { 0.0 };

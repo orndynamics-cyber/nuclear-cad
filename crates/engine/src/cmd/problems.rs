@@ -35,7 +35,74 @@ pub static COMMANDS: &[CommandSpec] = &[
             "feature: id or name; fix: use_size | fit_reduce | suppress (one of the fixes timeline.problems lists for it). \
              Returns {feature, fix, problem} with the feature's problem after the fix (null when it is gone)",
         ),
+    CommandSpec::new("view.getting_started", "Getting Started", getting_started).icon("play").noundo().params(
+        "The five first steps for someone new (sketch, rectangle, extrude, round the edges, save), each with the command \
+         that starts it: {steps: [{step, command, key?}]}. The window shows them as a card",
+    ),
+    CommandSpec::new("timeline.timings", "What Is Slow", timings).at("SOLID", "INSPECT").icon("inspect").noundo().params(
+        "limit?: rows, 1…500 (default 20). How long each feature took to compute when the model was last built, slowest first: \
+         {features: [{feature, name, type, ms, share}], total_ms, count}",
+    ),
 ];
+
+/// The Getting Started steps, in order.
+pub(crate) const GETTING_STARTED: [(&str, &str, &str); 5] = [
+    ("sketch", "sketch.create", ""),
+    ("rectangle", "sketch.rectangle.two_point", "R"),
+    ("extrude", "solid.extrude", "E"),
+    ("fillet", "solid.fillet", "F"),
+    ("save", "file.save", "Ctrl+S"),
+];
+
+fn getting_started(_: &mut Session, p: &Value) -> Result<Value> {
+    if p.as_object().is_some_and(|o| !o.is_empty()) {
+        return Err(bad("view.getting_started", "takes no parameters"));
+    }
+    let steps: Vec<Value> = GETTING_STARTED
+        .iter()
+        .map(
+            |(step, command, key)| {
+                if key.is_empty() { json!({"step": step, "command": command}) } else { json!({"step": step, "command": command, "key": key}) }
+            },
+        )
+        .collect();
+    Ok(json!({ "steps": steps }))
+}
+
+/// `timeline.timings`: the features' computing times, slowest first.
+fn timings(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "timeline.timings";
+    if let Some(o) = p.as_object()
+        && let Some(k) = o.keys().find(|k| k.as_str() != "limit")
+    {
+        return Err(bad(cmd, format!("unknown parameter `{k}`")));
+    }
+    let limit = match p.get("limit") {
+        None | Some(Value::Null) => 20,
+        Some(v) => match v.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=500.0).contains(n)) {
+            Some(n) => n as usize,
+            None => return Err(bad(cmd, "`limit` must be a whole number 1…500")),
+        },
+    };
+    let mut rows: Vec<(u64, String, String, f64)> = s
+        .doc
+        .features
+        .iter()
+        .filter_map(|f| {
+            let r = s.model.result(f.id)?;
+            (r.ms.is_finite() && !r.skipped).then(|| (f.id, f.name.clone(), f.kind.type_name().to_string(), r.ms.max(0.0)))
+        })
+        .collect();
+    let total: f64 = rows.iter().map(|r| r.3).sum();
+    let count = rows.len();
+    rows.sort_by(|a, b| b.3.total_cmp(&a.3));
+    rows.truncate(limit);
+    let features: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, kind, ms)| json!({"feature": id, "name": name, "type": kind, "ms": ms, "share": if total > 0.0 { ms / total } else { 0.0 }}))
+        .collect();
+    Ok(json!({"features": features, "total_ms": total, "count": count}))
+}
 
 /// The number (in mm) after "the largest size that fits is " in a blend's refusal.
 fn largest_size(message: &str) -> Option<f64> {

@@ -106,13 +106,98 @@ pub fn score(q: &str, s: &str) -> u32 {
     300u32.saturating_sub(gaps * 20).max(10)
 }
 
-/// Words people look for a command by that its name doesn't hold (file formats, what it is for).
+/// Words people look for a command by that its name doesn't hold (file formats, what it is for),
+/// in English, Portuguese and Russian, so "how do I round an edge", "como faço um furo" or
+/// "как сделать отверстие" find the command (R4).
 fn keywords(id: &str) -> &'static str {
     match id {
-        "file.save_mesh" => "export stl 3mf mesh 3d print printing slicer",
-        "file.export" => "export stl 3mf obj step urdf mesh 3d print",
+        "file.save_mesh" => "export stl 3mf mesh 3d print printing slicer exportar imprimir impressão экспорт печать",
+        "file.export" => "export stl 3mf obj step urdf mesh 3d print exportar enviar экспорт",
+        "file.save" => "save keep version salvar guardar gravar сохранить",
+        "sketch.create" => "draw sketch drawing desenhar esboço rascunho эскиз нарисовать чертить",
+        "sketch.rectangle.two_point" => "rectangle square box retângulo quadrado прямоугольник квадрат",
+        "sketch.circle.center" => "circle round círculo circunferência круг окружность",
+        "sketch.line" => "line straight linha reta линия отрезок",
+        "solid.extrude" => "pull push raise height thickness solid 3d extrudar puxar levantar altura espessura sólido выдавить вытянуть",
+        "solid.revolve" => "turn spin lathe revolve girar revolver torno вращать",
+        "solid.fillet" => "round rounded smooth edge corner arredondar arredondado suavizar canto borda aresta скруглить скругление угол",
+        "solid.chamfer" => "bevel cut edge corner chanfro chanfrar canto aresta фаска",
+        "solid.hole" => "hole drill bore screw furo furar parafuso отверстие сверлить",
+        "solid.shell" => "hollow empty walls shell oco casca esvaziar parede оболочка полый пустой",
+        "solid.mirror" => "mirror symmetric copy espelhar espelho simétrico зеркало отразить",
+        "solid.move" => "move rotate turn position mover girar rodar posicionar переместить повернуть",
+        "solid.combine" => "join cut subtract merge boolean juntar unir cortar subtrair объединить вычесть",
+        "solid.pattern.rectangular" => "repeat copies array grid row repetir cópias matriz fileira массив повторить",
+        "solid.pattern.circular" => "repeat around circle copies repetir circular redor массив круговой",
+        "inspect.measure" => "measure distance size length angle medir medida distância tamanho comprimento ângulo измерить расстояние размер",
+        "inspect.print_check" => {
+            "print printer printing 3d overhang support wall check impressora imprimir impressão suporte balanço parede печать принтер поддержки"
+        }
+        "file.export_drawing" => "drawing blueprint 2d sheet pdf dxf dimensions technical desenho técnico folha planta cotas чертеж лист размеры",
+        "cam.toolpath" => {
+            "cnc mill milling router laser gcode g-code toolpath machine fresar fresadora usinar usinagem trajetória чпу фреза фрезеровать станок"
+        }
+        "inspect.stress" => {
+            "stress strength force load break bend simulate simulation fea resistência força carga quebrar dobrar simular simulação напряжение прочность нагрузка сила"
+        }
+        "timeline.timings" => "slow lag performance speed lento demora desempenho velocidade медленно тормозит скорость",
+        "assembly.bom" => "bill materials parts list count lista materiais peças quantidade спецификация список деталей",
+        "parts.fastener" => "screw bolt nut washer fastener parafuso porca arruela фиксатор винт болт гайка шайба",
+        "render.start" => "render photo picture image realistic renderizar foto imagem realista рендер фото изображение",
         _ => "",
     }
+}
+
+/// Words that ask, not name: "how do I", "como eu faço um", "как сделать". Left out of a query
+/// before it is matched against the commands' words.
+const QUESTION_WORDS: [&str; 40] = [
+    "how",
+    "do",
+    "i",
+    "to",
+    "can",
+    "make",
+    "a",
+    "an",
+    "the",
+    "add",
+    "my",
+    "is",
+    "it",
+    "como",
+    "eu",
+    "faço",
+    "faco",
+    "fazer",
+    "posso",
+    "um",
+    "uma",
+    "o",
+    "a",
+    "de",
+    "do",
+    "da",
+    "no",
+    "na",
+    "meu",
+    "minha",
+    "está",
+    "esta",
+    "modelo",
+    "как",
+    "сделать",
+    "мне",
+    "можно",
+    "добавить",
+    "мой",
+    "модель",
+];
+
+/// The query without its question words.
+fn task_words(q: &str) -> String {
+    let words: Vec<&str> =
+        q.split(|c: char| c.is_whitespace() || c == '?' || c == '…').filter(|w| !w.is_empty() && !QUESTION_WORDS.contains(w)).collect();
+    words.join(" ")
 }
 
 /// How well `q` matches a command's `keywords`: every word of the query starts a keyword.
@@ -149,6 +234,7 @@ pub fn search(app: &SolveApp, q: &str) -> Vec<Row> {
                 .max(score(&q, info.label))
                 .max(score(&q, c.id) * 9 / 10)
                 .max(keyword_score(&q, keywords(c.id)))
+                .max(keyword_score(&task_words(&q), keywords(c.id)))
                 .max(score(&q, tab).max(score(&q, home_tab)) / 3)
                 .max(score(&q, panel).max(score(&q, home_panel)) / 3);
             let recent = app.sbox.recent.iter().position(|r| r == c.id).map_or(0, |i| 2000u32.saturating_sub(i.min(2000) as u32));
@@ -674,6 +760,25 @@ mod tests {
         let mut other = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         other.sbox.load(&app.sbox.prefs());
         assert_eq!((other.sbox.pinned.clone(), other.sbox.recent.len()), (vec!["solid.extrude".to_string()], 2));
+    }
+
+    /// "How do I…" questions in English, Portuguese and Russian find the command for the task.
+    #[test]
+    fn how_do_i_questions_find_the_command() {
+        let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let top = |q: &str| search(&app, q).iter().take(3).map(|x| x.0).collect::<Vec<_>>();
+        for (q, id) in [
+            ("how do I round an edge", "solid.fillet"),
+            ("como eu faço um furo?", "solid.hole"),
+            ("como arredondar a borda", "solid.fillet"),
+            ("как сделать отверстие", "solid.hole"),
+            ("desenho técnico", "file.export_drawing"),
+            ("imprimir 3d", "inspect.print_check"),
+            ("g-code", "cam.toolpath"),
+            ("o modelo está lento", "timeline.timings"),
+        ] {
+            assert!(top(q).contains(&id), "{q}: {:?}", top(q));
+        }
     }
 
     #[test]

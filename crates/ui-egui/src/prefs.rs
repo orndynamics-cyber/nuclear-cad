@@ -1088,6 +1088,9 @@ preference_settings! {
     /// A thin bar along the window's bottom edge: what is being edited, the open sketch's state
     /// and the design's units (#7243). Off by default.
     status_bar: bool = false, PAGE_INTERFACE => check_id("prefs.status_bar");
+    /// The Getting Started card (five first steps) was finished or skipped: it shows once, on
+    /// the first design opened, and does not come back.
+    tour_done: bool = false, PAGE_INTERFACE;
     /// Put the feature history to the left of the browser instead of below the viewport.
     timeline_left: bool = false, PAGE_INTERFACE;
     /// Measured outer width; the contents react to this width without a names mode.
