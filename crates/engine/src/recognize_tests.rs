@@ -132,11 +132,11 @@ fn diff(got: &[usize], want: &BTreeSet<usize>) -> (usize, usize) {
     (want.difference(&got).count(), got.difference(want).count())
 }
 
-fn group<'a>(a: &'a Alternative, reason: Reason) -> &'a [usize] {
+fn group(a: &Alternative, reason: Reason) -> &[usize] {
     a.groups.iter().find(|g| g.reason == Some(reason)).map_or(&[], |g| g.items.as_slice())
 }
 
-fn kind<'a>(ans: &'a Answer, k: Kind) -> &'a Alternative {
+fn kind(ans: &Answer, k: Kind) -> &Alternative {
     ans.alternatives
         .iter()
         .find(|a| a.kind == k)
@@ -384,5 +384,34 @@ fn recognition_latency() {
             t3.as_secs_f64() * 1000.0,
             ans.alternatives.first().map(|a| (a.kind, a.count()))
         );
+    }
+}
+
+/// How the kernel's Fillet copes with what recognition hands it: the rib corners build, the
+/// rib-to-boss junctions (one wall cylindrical) are refused, so the UI must let that group be
+/// left out without losing the rest.
+#[test]
+#[ignore = "timing report"]
+fn fillet_of_recognized_groups() {
+    let mut base = Session::default();
+    plate(&mut base);
+    let f = facts(&base, "Plate");
+    let (corners, _) = upright_at(&f, &expected_corners(), (FLOOR + H) / 2.0, &|p| p);
+    let (junctions, _) = upright_at(&f, &expected_junctions(), (FLOOR + H) / 2.0, &|p| p);
+    let corners: Vec<usize> = corners.into_iter().collect();
+    let junctions: Vec<usize> = junctions.into_iter().collect();
+    for (label, set, r) in [("120 corners", corners.clone(), 2.0), ("16 corners + 1 junction", [&corners[..16], &junctions[..1]].concat(), 2.0)] {
+        let mut s = Session::default();
+        plate(&mut s);
+        let pts: Vec<[f64; 3]> = set
+            .iter()
+            .map(|&i| {
+                let m = f.edges[i].mid;
+                [m.x, m.y, m.z]
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let r = s.execute("solid.fillet", &json!({"edges": pts, "radius": r}));
+        eprintln!("{label}: {:.1} s {:?}", t.elapsed().as_secs_f64(), r.as_ref().map(|_| "ok").map_err(|e| e.to_string()));
     }
 }

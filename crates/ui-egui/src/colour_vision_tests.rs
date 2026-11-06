@@ -533,6 +533,7 @@ const NO_MEANING: &[(&str, &str)] = &[
     ("hover_edge_halo", "hover highlight"),
     ("sel_profile", "selection highlight"),
     ("sel_profile_edge", "selection highlight"),
+    ("sel_suggest", "suggested edges, also told apart from the selection by their dashes"),
     ("hover_profile", "hover highlight"),
     ("hover_profile_edge", "hover highlight"),
     ("sel_vertex", "selection highlight"),

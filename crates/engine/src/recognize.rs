@@ -357,8 +357,8 @@ pub fn analyse(mesh: &Mesh, surfaces: &[Option<solidcraft_kernel::FaceSurface>],
                         point = (ar, (a + b + c) * (1.0 / 3.0));
                     }
                     area += ar;
-                    centroid = centroid + (a + b + c) * (ar / 3.0);
-                    normal = normal + n;
+                    centroid += (a + b + c) * (ar / 3.0);
+                    normal += n;
                 }
             }
             let centroid = if area > 0.0 { centroid * (1.0 / area) } else { centroid };

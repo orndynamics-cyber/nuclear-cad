@@ -783,12 +783,15 @@ pub(crate) fn report(app: &SolveApp) -> Value {
 /// Start, keep or cancel the per-group trial; true while it runs.
 fn check_groups(app: &SolveApp, d: &Dialog, st: &mut State) -> bool {
     let failing = matches!(crate::fillet_guidance::status(app, d), Some((_, Some((_, Some(false))))));
-    let groups: Vec<(String, Vec<Sel>)> = st
+    // Smallest group first: a group that cannot be built usually fails quickly, and the answer
+    // the user waits for is which group to leave out.
+    let mut groups: Vec<(String, Vec<Sel>)> = st
         .accepted
         .iter()
         .map(|(l, v)| (l.clone(), v.iter().filter(|x| d.inputs.first().is_some_and(|i| i.items.iter().any(|y| same(x, y)))).cloned().collect()))
         .filter(|(_, v): &(String, Vec<Sel>)| !v.is_empty())
         .collect();
+    groups.sort_by_key(|(_, v)| v.len());
     if !failing || groups.is_empty() {
         if let Some(c) = st.check.take() {
             c.progress.cancel();
