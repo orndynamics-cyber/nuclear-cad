@@ -1,0 +1,205 @@
+# Nuclear CI on GitLab: the same jobs as .github/workflows/nuclear.yml and nuclear-update-release.yml.
+#
+#   tests            app and UI tests on Linux (every push and merge request)
+#   windows          Windows build -> nuclear-windows-x64 artifact (every push to the default branch, and on demand)
+#   macos            universal Nuclear.app, dmg and zip. Needs a macOS runner: GitLab's hosted
+#                    macOS runners (tag saas-macos-medium-m1) are Premium/Ultimate only, or
+#                    register your own Mac with the tag `macos`. Set NUCLEAR_MACOS_RUNNER to
+#                    the tag in use to turn the job on.
+#   update-release   manual: packages the builds of this pipeline, writes and signs the manifest,
+#                    verifies it, uploads it to the update endpoint (Cloudflare R2).
+#
+# Run a release: Build > Pipelines > Run pipeline on the default branch with
+#   NUCLEAR_VERSION = 0.27.1   (the version these builds report)
+#   NUCLEAR_CHANNEL = stable   (or beta)
+# then press play on `update-release` once the builds are green.
+#
+# CI/CD variables (Settings > CI/CD > Variables):
+#   NUCLEAR_UPDATE_URL, NUCLEAR_UPDATE_PUBLIC_KEY, NUCLEAR_DOCS_URL       public values (plain)
+#   NUCLEAR_R2_ACCOUNT_ID, NUCLEAR_R2_BUCKET                               public values (plain)
+#   NUCLEAR_UPDATE_SIGNING_KEY, NUCLEAR_UPDATE_SIGNING_PASSWORD            masked + protected
+#   NUCLEAR_R2_ACCESS_KEY_ID, NUCLEAR_R2_SECRET_ACCESS_KEY                 masked + protected
+# Without the update URL and key the builds say "Updates aren't set up in this build".
+
+stages: [test, build, package, release]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+variables:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The version shown top right and compared by the updater; empty means the Cargo version.
+  SOLIDCRAFT_VERSION: $NUCLEAR_VERSION
+  NUCLEAR_CHANNEL: stable
+
+.cargo-cache: &cargo-cache
+  key: cargo-$CI_JOB_NAME
+  paths: [.cargo/registry/index, .cargo/registry/cache, .cargo/git/db, target]
+  when: always
+
+tests:
+  stage: test
+  image: rust:1-bookworm
+  timeout: 2h
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  cache: *cargo-cache
+  before_script:
+    - apt-get update -q
+    - apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libfontconfig1
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - command -v cargo-nextest || cargo install --locked cargo-nextest
+  # Same profiles as upstream CI: cargo `ci` (debug assertions off) and nextest `ci` (one process per test).
+  script:
+    - cargo nextest run --cargo-profile ci --profile ci --locked --no-tests=pass --lib --bins -p solidcraft-ui-egui -p solidcraft-io -p solidcraft -p solidcraft-cli
+
+windows:
+  stage: build
+  tags: [saas-windows-medium-amd64]
+  timeout: 2h
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE == "web"
+    - when: manual
+      allow_failure: true
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR\.cargo
+    RUSTUP_HOME: $CI_PROJECT_DIR\.rustup
+  cache:
+    key: cargo-windows
+    paths: [.cargo/registry/index, .cargo/registry/cache, .cargo/git/db, .rustup, target]
+    when: always
+  script:
+    - $ErrorActionPreference = "Stop"
+    - $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+    - |
+      if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Invoke-WebRequest -Uri https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe -OutFile rustup-init.exe
+        .\rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain stable
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
+    - $env:RUSTFLAGS = "--remap-path-prefix=$env:CI_PROJECT_DIR=nuclear --remap-path-prefix=$env:CARGO_HOME=cargo"
+    - cargo build --release --locked -p solidcraft -p solidcraft-cli
+    - if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - New-Item -ItemType Directory -Force dist | Out-Null
+    - Copy-Item target/release/solidcraft.exe dist/nuclear.exe
+    - Copy-Item target/release/solidcraft-cli.exe dist/nuclear-cli.exe
+    - Copy-Item LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md, THIRD-PARTY-LICENSES.txt dist/
+    - .\dist\nuclear-cli.exe --version
+  artifacts:
+    name: nuclear-windows-x64
+    paths: [dist/]
+    expire_in: 30 days
+
+# Both halves build on one Mac (x86_64 is a cross build), then join into one universal Nuclear.app.
+# Ad-hoc signed, not notarized: the first launch needs right-click > Open.
+macos:
+  stage: build
+  tags: [$NUCLEAR_MACOS_RUNNER]
+  timeout: 2h
+  rules:
+    - if: $NUCLEAR_MACOS_RUNNER && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE == "web")
+    - if: $NUCLEAR_MACOS_RUNNER
+      when: manual
+      allow_failure: true
+  variables:
+    MACOSX_DEPLOYMENT_TARGET: "11.0"
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    RUSTUP_HOME: $CI_PROJECT_DIR/.rustup
+  cache:
+    key: cargo-macos
+    paths: [.cargo/registry/index, .cargo/registry/cache, .cargo/git/db, .rustup, target]
+    when: always
+  script:
+    - set -euo pipefail
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - command -v rustup || (curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal)
+    - rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    - export RUSTFLAGS="--remap-path-prefix=$CI_PROJECT_DIR=nuclear --remap-path-prefix=$CARGO_HOME=cargo"
+    - |
+      for t in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --release --locked -p solidcraft -p solidcraft-cli --target "$t"
+      done
+    - bash packaging/macos/gitlab-assemble.sh target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release
+    - python3 packaging/macos/smoke-test.py dist/Nuclear.app smoke || echo "launch test failed (see log)"
+  artifacts:
+    name: nuclear-macos-universal
+    paths: [out/, smoke/]
+    expire_in: 30 days
+
+# Manual: turn this pipeline's builds into the signed update site and publish it.
+update-release:
+  stage: package
+  image: rust:1-bookworm
+  timeout: 1h
+  needs:
+    - job: windows
+      artifacts: true
+    - job: macos
+      artifacts: true
+      optional: true
+  rules:
+    - if: $NUCLEAR_VERSION && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE == "web")
+      when: manual
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  cache: *cargo-cache
+  script:
+    - set -euo pipefail
+    - test -n "${NUCLEAR_UPDATE_URL:-}" || { echo "set the NUCLEAR_UPDATE_URL variable"; exit 1; }
+    - test -n "${NUCLEAR_UPDATE_PUBLIC_KEY:-}" || { echo "set the NUCLEAR_UPDATE_PUBLIC_KEY variable"; exit 1; }
+    - test -n "${NUCLEAR_UPDATE_SIGNING_KEY:-}" || { echo "set the NUCLEAR_UPDATE_SIGNING_KEY variable"; exit 1; }
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+    - mkdir -p site
+    - cargo xtask update-release package --version "$NUCLEAR_VERSION" --os windows --arch x86_64 --input dist --site site
+    - |
+      if ls out/*.zip >/dev/null 2>&1; then
+        apt-get update -q && apt-get install -y --no-install-recommends unzip
+        mkdir -p in/macos && unzip -q "$(ls out/*.zip)" -d in/macos
+        cargo xtask update-release package --version "$NUCLEAR_VERSION" --os macos --arch universal --input in/macos --site site
+      else
+        echo "No macOS build in this pipeline: publishing Windows only."
+      fi
+    - notes=""; [ -d "release-notes/$NUCLEAR_VERSION" ] && notes="--notes release-notes/$NUCLEAR_VERSION"
+    - cargo xtask update-release manifest --version "$NUCLEAR_VERSION" --channel "$NUCLEAR_CHANNEL" --site site $notes
+    - cargo xtask update-release sign --channel "$NUCLEAR_CHANNEL" --site site
+    - cargo xtask update-release verify --channel "$NUCLEAR_CHANNEL" --site site --public-key "$NUCLEAR_UPDATE_PUBLIC_KEY"
+  artifacts:
+    name: nuclear-update-site-$NUCLEAR_VERSION
+    paths: [site/]
+    expire_in: 90 days
+
+publish-update:
+  stage: release
+  image:
+    name: amazon/aws-cli:2.27.0
+    entrypoint: [""]
+  needs: [update-release]
+  rules:
+    - if: $NUCLEAR_VERSION && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE == "web")
+  variables:
+    AWS_DEFAULT_REGION: auto
+    # R2 doesn't take the newer default integrity headers of the AWS CLI.
+    AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+    AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  script:
+    - set -eu
+    - test -n "${NUCLEAR_R2_ACCOUNT_ID:-}" && test -n "${NUCLEAR_R2_BUCKET:-}" || { echo "No R2 bucket configured: upload the site artifact by hand."; exit 0; }
+    - export AWS_ACCESS_KEY_ID="$(printf %s "$NUCLEAR_R2_ACCESS_KEY_ID" | tr -d '\r\n ')"
+    - export AWS_SECRET_ACCESS_KEY="$(printf %s "$NUCLEAR_R2_SECRET_ACCESS_KEY" | tr -d '\r\n ')"
+    - ep="https://$NUCLEAR_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+    # Packages first, then the signature, then the manifest, so a client never sees a manifest whose package isn't there yet.
+    - aws s3 cp --recursive site/v1/packages "s3://$NUCLEAR_R2_BUCKET/v1/packages" --endpoint-url "$ep"
+    - aws s3 cp "site/v1/$NUCLEAR_CHANNEL.json.minisig" "s3://$NUCLEAR_R2_BUCKET/v1/$NUCLEAR_CHANNEL.json.minisig" --endpoint-url "$ep" --cache-control "max-age=300"
+    - aws s3 cp "site/v1/$NUCLEAR_CHANNEL.json" "s3://$NUCLEAR_R2_BUCKET/v1/$NUCLEAR_CHANNEL.json" --endpoint-url "$ep" --cache-control "max-age=300" --content-type application/json
+    - base="${NUCLEAR_UPDATE_URL%/}"
+    - curl -fsS "$base/v1/$NUCLEAR_CHANNEL.json" | head -c 400; echo
+    - curl -fsSI "$base/v1/$NUCLEAR_CHANNEL.json.minisig" | head -1
