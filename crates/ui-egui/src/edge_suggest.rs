@@ -452,6 +452,10 @@ pub(crate) fn rows(ui: &mut egui::Ui, d: &mut Dialog) {
             if let Some(ms) = st.shown.as_ref().map(|s| s.elapsed_ms) {
                 r.on_hover_text(crate::i18n::format("Found in {ms} ms", &[("ms", &format!("{ms:.1}"))]));
             }
+            // A failing group comes first: it is what stops the OK button.
+            if let Some(label) = check_rows(ui, &st) {
+                leave_out(d, &mut st, &label);
+            }
             let mut accept = false;
             let mut dismiss = false;
             let mut pick = None;
@@ -591,9 +595,6 @@ pub(crate) fn rows(ui: &mut egui::Ui, d: &mut Dialog) {
                 st.dismissed = st.shown.as_ref().map(|s| s.key);
                 st.shown = None;
             }
-            if let Some(label) = check_rows(ui, &st) {
-                leave_out(d, &mut st, &label);
-            }
             // The rule, its reference and its scope: chosen here, shown above as what was measured.
             ui_kit::section(ui, "edge_suggest_rule", "Rule, Reference and Scope", st.rule != 0 || st.reference != RefChoice::Examples || st.scope != ScopeChoice::Body, |ui| {
                 crate::dialogs::form_row(ui, "Rule", |ui| {
@@ -724,8 +725,9 @@ pub(crate) fn overlay(app: &SolveApp) -> Vec<(Vec<Vec3>, Look)> {
         if let Some(c) = &st.check
             && let Ok(results) = c.results.lock()
         {
-            for ((_, sels), (_, ok)) in st.accepted.iter().zip(results.iter()) {
-                if *ok == Some(false) {
+            // The check runs the groups smallest first, so its results are found by label.
+            for (label, sels) in &st.accepted {
+                if results.iter().any(|(l, ok)| l == label && *ok == Some(false)) {
                     for s in sels {
                         if let Sel::Edge { body, index, .. } = s {
                             for l in lines(body, &[*index]) {
@@ -893,11 +895,15 @@ fn check_rows(ui: &mut egui::Ui, st: &State) -> Option<String> {
     let c = st.check.as_ref()?;
     let results = c.results.lock().ok()?;
     let tr = crate::i18n::tr;
-    if results.iter().any(|(_, ok)| ok.is_none()) {
+    let checking = results.iter().any(|(_, ok)| ok.is_none());
+    if checking {
         ui_kit::text(ui, tr("Checking which accepted group fails at this radius…"), ui_kit::Text::Note("suggest_check"));
+    }
+    // A group shows as failing as soon as its own trial fails, before the others finish.
+    let failing: Vec<&String> = results.iter().filter(|(_, ok)| *ok == Some(false)).map(|(l, _)| l).collect();
+    if failing.is_empty() && checking {
         return None;
     }
-    let failing: Vec<&String> = results.iter().filter(|(_, ok)| *ok == Some(false)).map(|(l, _)| l).collect();
     if failing.is_empty() {
         ui_kit::text(ui, tr("Each accepted group builds alone at this radius; together they do not."), ui_kit::Text::Note("suggest_check"));
         return None;
