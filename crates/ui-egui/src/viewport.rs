@@ -3467,6 +3467,7 @@ fn highlight_geometry_key(app: &SolveApp) -> u64 {
     crate::render_workspace::active(app).hash(&mut h);
     app.session.active_sketch.hash(&mut h);
     (app.dialog.is_some(), app.tool.is_some()).hash(&mut h);
+    crate::edge_suggest::failing_edges().hash(&mut h);
     // Which input is active decides what a round edge or face under the cursor stands for.
     app.dialog.as_ref().and_then(|d| d.active_input()).map(|i| i.accept).hash(&mut h);
     crate::theme::is_dark().hash(&mut h);
@@ -3846,6 +3847,9 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
         (EdgeColours::new(&mut feedback, t.hover_edge, t.hover_edge_halo), EdgeColours::new(&mut feedback, t.sel_edge, t.sel_edge_rim));
     let mut hover_instances = HighlightInstances::default();
     let mut selected_instances = HighlightInstances::default();
+    // Selected edges of a Fillet group the entered radius cannot build show in the error colour.
+    let failing = crate::edge_suggest::failing_edges();
+    let failing_edge = EdgeColours::new(&mut feedback, t.error, t.sel_edge_rim);
     // Selected things.
     for x in &sel {
         match x {
@@ -3891,7 +3895,8 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
                     let m = drawn(b);
                     let point = if carry(b).is_some() { crate::dialogs_move::shown_point(app, body, *point) } else { *point };
                     if let Some(e) = edge_of(&m, *index, point) {
-                        edge_lines(&mut feedback, e, selected_edge, 3.0, &edge_normals(&m, e));
+                        let cols = if failing.iter().any(|(fb, fi)| fb == body && fi == index) { failing_edge } else { selected_edge };
+                        edge_lines(&mut feedback, e, cols, 3.0, &edge_normals(&m, e));
                     }
                 }
             }

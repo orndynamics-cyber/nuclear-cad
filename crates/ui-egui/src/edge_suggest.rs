@@ -742,6 +742,27 @@ pub(crate) fn overlay(app: &SolveApp) -> Vec<(Vec<Vec3>, Look)> {
     })
 }
 
+/// The selected edges of accepted groups the entered radius cannot build, as (body, edge):
+/// the selection highlight draws them in the error colour.
+pub(crate) fn failing_edges() -> Vec<(String, usize)> {
+    STATE.with(|state| {
+        let st = state.borrow();
+        let Some(c) = &st.check else { return Vec::new() };
+        let Ok(results) = c.results.lock() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (label, sels) in &st.accepted {
+            if results.iter().any(|(l, ok)| l == label && *ok == Some(false)) {
+                for s in sels {
+                    if let Sel::Edge { body, index, .. } = s {
+                        out.push((body.clone(), *index));
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
 /// The suggestion state for the control channel (`ui.selection`'s `suggestions`).
 pub(crate) fn report(app: &SolveApp) -> Value {
     let Some(d) = app.dialog.as_ref().filter(|d| applies(d)) else { return Value::Null };
