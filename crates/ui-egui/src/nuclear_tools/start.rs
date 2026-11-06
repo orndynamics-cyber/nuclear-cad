@@ -71,7 +71,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             ui_kit::text(ui, crate::i18n::tr("tools.start.intro"), ui_kit::Text::Hint("start:intro"));
             for (i, (key, command)) in STEPS.iter().enumerate() {
                 let done = app.tools.start.done[i];
-                let text = format!("{} {}. {}", if done { "✓" } else { "○" }, i + 1, crate::i18n::tr(&format!("tools.start.step.{key}")));
+                let text = format!("{} {}. {}", if done { "●" } else { "○" }, i + 1, crate::i18n::tr(&format!("tools.start.step.{key}")));
                 ui_kit::text(ui, &text, ui_kit::Text::Report(&format!("start:{key}"), false));
                 ui_kit::text(ui, crate::i18n::tr(&format!("tools.start.how.{key}")), ui_kit::Text::Note(&format!("start:{key}:how")));
                 let b = ui_kit::icon_label_button(ui, crate::i18n::tr("tools.start.show_me"), "play", true, false);

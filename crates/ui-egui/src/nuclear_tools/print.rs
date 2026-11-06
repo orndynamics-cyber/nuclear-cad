@@ -57,7 +57,7 @@ impl PrintCheck {
 }
 
 fn mark(ok: bool) -> &'static str {
-    if ok { "✓" } else { "⚠" }
+    if ok { "●" } else { "⚠" }
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
