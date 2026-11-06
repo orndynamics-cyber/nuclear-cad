@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version these builds report (e.g. 0.27.0). Leave empty for a test build."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,6 +28,8 @@ env:
   NUCLEAR_UPDATE_URL: ${{ vars.NUCLEAR_UPDATE_URL }}
   NUCLEAR_UPDATE_PUBLIC_KEY: ${{ vars.NUCLEAR_UPDATE_PUBLIC_KEY }}
   NUCLEAR_DOCS_URL: ${{ vars.NUCLEAR_DOCS_URL }}
+  # The version shown top right and compared by the updater; empty means the Cargo version.
+  SOLIDCRAFT_VERSION: ${{ inputs.version }}
 
 jobs:
   windows:

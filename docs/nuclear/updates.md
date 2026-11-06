@@ -206,8 +206,24 @@ site/v1/packages/<v>/nuclear-<v>-macos-universal.zip
 (started by hand with a CI run id, the version and the channel) packages that run's Windows and
 macOS artifacts, writes and signs the manifest with the `NUCLEAR_UPDATE_SIGNING_KEY` and
 `NUCLEAR_UPDATE_SIGNING_PASSWORD` secrets, verifies it, keeps the site as an artifact, and uploads
-it when a `NUCLEAR_UPDATE_UPLOAD` secret holds the upload command. Release notes go in
-`release-notes/<version>/<lang>.md`.
+it. Release notes go in `release-notes/<version>/<lang>.md`.
+
+The built-in upload is a Cloudflare R2 bucket (S3-compatible, no egress fees, no per-file limit
+that a 400 MB macOS package would hit; GitHub Pages can't hold files over 100 MB). It needs the
+variables `NUCLEAR_R2_ACCOUNT_ID` and `NUCLEAR_R2_BUCKET` and the secrets
+`NUCLEAR_R2_ACCESS_KEY_ID` and `NUCLEAR_R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read &
+Write on that bucket only). `NUCLEAR_UPDATE_URL` is then the bucket's public address, its
+`https://pub-….r2.dev/` URL or a custom domain attached to it. Any other host works through a
+`NUCLEAR_UPDATE_UPLOAD` secret holding the upload command. After uploading, the workflow fetches
+the manifest back from `NUCLEAR_UPDATE_URL`.
+
+A release is two runs: **Nuclear CI** started by hand with a `version` (it becomes
+`SOLIDCRAFT_VERSION`, so the builds report it), then **Nuclear update release** with that run's id
+and the same version. Builds made before the variables were set don't know the endpoint and can't
+update themselves; the first release with updates must be installed by hand once.
+
+The endpoint URL is fixed inside every build that has it, so pick it once. Moving to another host
+later means publishing to both until the installed versions have updated.
 
 Rotating the key: ship a release built with the new public key, signed with the old key; once
 users have it, sign with the new key only.

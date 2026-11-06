@@ -5,9 +5,10 @@ name: Nuclear update release
 # is published. Started by hand only. It needs, in the repository settings:
 #   variables  NUCLEAR_UPDATE_URL, NUCLEAR_UPDATE_PUBLIC_KEY   (the CI run must have been built with them)
 #   secrets    NUCLEAR_UPDATE_SIGNING_KEY, NUCLEAR_UPDATE_SIGNING_PASSWORD
-#   optional   secret NUCLEAR_UPDATE_UPLOAD (a shell command that uploads ./site, e.g. an rclone or
-#              aws s3 sync line using its own credentials secrets)
-# Without the upload secret the signed site is kept as an artifact to upload by hand.
+#   upload     either a Cloudflare R2 bucket (variables NUCLEAR_R2_ACCOUNT_ID, NUCLEAR_R2_BUCKET;
+#              secrets NUCLEAR_R2_ACCESS_KEY_ID, NUCLEAR_R2_SECRET_ACCESS_KEY), or a secret
+#              NUCLEAR_UPDATE_UPLOAD holding a shell command that uploads ./site
+# Without either the signed site is kept as an artifact to upload by hand.
 on:
   workflow_dispatch:
     inputs:
@@ -81,6 +82,37 @@ jobs:
       - name: Upload to the update endpoint
         env:
           UPLOAD: ${{ secrets.NUCLEAR_UPDATE_UPLOAD }}
+          R2_ACCOUNT: ${{ vars.NUCLEAR_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.NUCLEAR_R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NUCLEAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NUCLEAR_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # R2 doesn't take the newer default integrity headers of the AWS CLI.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CHANNEL: ${{ inputs.channel }}
         run: |
-          if [ -z "$UPLOAD" ]; then echo "No NUCLEAR_UPDATE_UPLOAD secret: upload the site artifact by hand."; exit 0; fi
-          bash -c "$UPLOAD"
+          set -euo pipefail
+          if [ -n "$R2_ACCOUNT" ] && [ -n "$R2_BUCKET" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            ep="https://$R2_ACCOUNT.r2.cloudflarestorage.com"
+            # Packages first, then the signature, then the manifest, so a client never sees a
+            # manifest whose package isn't there yet.
+            aws s3 cp --recursive site/v1/packages "s3://$R2_BUCKET/v1/packages" --endpoint-url "$ep"
+            aws s3 cp "site/v1/$CHANNEL.json.minisig" "s3://$R2_BUCKET/v1/$CHANNEL.json.minisig" --endpoint-url "$ep" --cache-control "max-age=300"
+            aws s3 cp "site/v1/$CHANNEL.json" "s3://$R2_BUCKET/v1/$CHANNEL.json" --endpoint-url "$ep" --cache-control "max-age=300" --content-type application/json
+            echo "Published $CHANNEL to the R2 bucket $R2_BUCKET."
+          elif [ -n "$UPLOAD" ]; then
+            bash -c "$UPLOAD"
+          else
+            echo "No upload configured: upload the site artifact by hand."
+          fi
+      - name: Check the published manifest
+        env:
+          URL: ${{ vars.NUCLEAR_UPDATE_URL }}
+          CHANNEL: ${{ inputs.channel }}
+          R2_BUCKET: ${{ vars.NUCLEAR_R2_BUCKET }}
+        run: |
+          if [ -z "$R2_BUCKET" ]; then exit 0; fi
+          base="${URL%/}"
+          curl -fsS "$base/v1/$CHANNEL.json" | head -c 400 && echo
+          curl -fsSI "$base/v1/$CHANNEL.json.minisig" | head -1
