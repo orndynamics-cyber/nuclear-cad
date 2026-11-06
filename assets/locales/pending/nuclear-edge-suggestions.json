@@ -72,7 +72,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.",
     "Reject by Clicking": "Reject by Clicking",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.",
-    "Rule, Reference and Scope": "Rule, Reference and Scope"
+    "Rule, Reference and Scope": "Rule, Reference and Scope",
+    "Leave This Group Out": "Leave This Group Out",
+    "Remove this group's edges from the selection and keep the rest": "Remove this group's edges from the selection and keep the rest"
   },
   "pt-BR": {
     "Suggestions": "Sugestões",
@@ -147,7 +149,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "“{group}” não pode ser construído com este raio. Suas arestas estão marcadas na vista e continuam selecionadas.",
     "Reject by Clicking": "Rejeitar com clique",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "Ligado, um clique em uma aresta ciano a rejeita e um clique em uma rejeitada a restaura. Desligado, os cliques escolhem arestas normalmente.",
-    "Rule, Reference and Scope": "Regra, referência e escopo"
+    "Rule, Reference and Scope": "Regra, referência e escopo",
+    "Leave This Group Out": "Deixar este grupo de fora",
+    "Remove this group's edges from the selection and keep the rest": "Remove as arestas deste grupo da seleção e mantém o resto"
   },
   "ru": {
     "Suggestions": "Подсказки",
@@ -222,7 +226,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "«{group}» не строится с этим радиусом. Её рёбра отмечены в виде и остаются выбранными.",
     "Reject by Clicking": "Отклонять щелчком",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "Когда включено, щелчок по голубому ребру отклоняет его, а щелчок по отклонённому — возвращает. Когда выключено, щелчки выбирают рёбра как обычно.",
-    "Rule, Reference and Scope": "Правило, опора и область"
+    "Rule, Reference and Scope": "Правило, опора и область",
+    "Leave This Group Out": "Исключить эту группу",
+    "Remove this group's edges from the selection and keep the rest": "Убрать рёбра этой группы из выбора и оставить остальные"
   },
   "ar": {
     "Suggestions": "اقتراحات",
@@ -297,7 +303,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "لا يمكن بناء «{group}» بهذا نصف القطر. حوافها مُعلَّمة في العرض وتبقى محددة.",
     "Reject by Clicking": "الرفض بالنقر",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "عند التفعيل، يرفض النقر على حافة سماوية هذه الحافة، ويستعيد النقر على حافة مرفوضة. عند الإيقاف، يختار النقر الحواف كالمعتاد.",
-    "Rule, Reference and Scope": "القاعدة والمرجع والنطاق"
+    "Rule, Reference and Scope": "القاعدة والمرجع والنطاق",
+    "Leave This Group Out": "استبعاد هذه المجموعة",
+    "Remove this group's edges from the selection and keep the rest": "إزالة حواف هذه المجموعة من التحديد والإبقاء على البقية"
   },
   "he": {
     "Suggestions": "הצעות",
@@ -372,7 +380,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "לא ניתן לבנות את „{group}” ברדיוס זה. הקצוות שלה מסומנים בתצוגה ונשארים בחורים.",
     "Reject by Clicking": "דחייה בלחיצה",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "כשמופעל, לחיצה על קצה בצבע תכלת דוחה אותו ולחיצה על קצה שנדחה משחזרת אותו. כשכבוי, לחיצות בוחרות קצוות כרגיל.",
-    "Rule, Reference and Scope": "כלל, ייחוס וטווח"
+    "Rule, Reference and Scope": "כלל, ייחוס וטווח",
+    "Leave This Group Out": "השמט קבוצה זו",
+    "Remove this group's edges from the selection and keep the rest": "הסר את קצוות הקבוצה מהבחירה ושמור את השאר"
   },
   "ja": {
     "Suggestions": "候補",
@@ -447,7 +457,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "「{group}」はこの半径では作成できません。そのエッジはビューで示され、選択されたままです。",
     "Reject by Clicking": "クリックで除外",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "オンのとき、シアンのエッジをクリックすると除外し、除外したエッジをクリックすると戻します。オフのときは通常どおりエッジを選択します。",
-    "Rule, Reference and Scope": "規則・基準・範囲"
+    "Rule, Reference and Scope": "規則・基準・範囲",
+    "Leave This Group Out": "このグループを除外",
+    "Remove this group's edges from the selection and keep the rest": "このグループのエッジを選択から外し、残りは保持します"
   },
   "vi": {
     "Suggestions": "Gợi ý",
@@ -522,7 +534,9 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "Không thể dựng “{group}” với bán kính này. Các cạnh của nó được đánh dấu trong khung nhìn và vẫn được chọn.",
     "Reject by Clicking": "Loại bằng cách nhấp",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "Khi bật, nhấp vào cạnh màu lục lam sẽ loại nó và nhấp vào cạnh đã loại sẽ khôi phục. Khi tắt, nhấp sẽ chọn cạnh như bình thường.",
-    "Rule, Reference and Scope": "Quy tắc, tham chiếu và phạm vi"
+    "Rule, Reference and Scope": "Quy tắc, tham chiếu và phạm vi",
+    "Leave This Group Out": "Bỏ nhóm này ra",
+    "Remove this group's edges from the selection and keep the rest": "Bỏ các cạnh của nhóm này khỏi vùng chọn và giữ phần còn lại"
   },
   "zh": {
     "Suggestions": "建议",
@@ -597,6 +611,8 @@
     "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.": "“{group}”无法在此半径下生成。其边已在视图中标出，并保持选中。",
     "Reject by Clicking": "点击排除",
     "While on, a click on a cyan edge rejects it and a click on a rejected one restores it. While off, clicks pick edges as usual.": "开启时，点击青色边会将其排除，点击已排除的边会将其恢复。关闭时，点击照常选择边。",
-    "Rule, Reference and Scope": "规则、参考和范围"
+    "Rule, Reference and Scope": "规则、参考和范围",
+    "Leave This Group Out": "排除此组",
+    "Remove this group's edges from the selection and keep the rest": "从选择中移除此组的边，保留其余部分"
   }
 }

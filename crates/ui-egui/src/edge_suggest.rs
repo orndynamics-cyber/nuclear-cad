@@ -591,7 +591,9 @@ pub(crate) fn rows(ui: &mut egui::Ui, d: &mut Dialog) {
                 st.dismissed = st.shown.as_ref().map(|s| s.key);
                 st.shown = None;
             }
-            check_rows(ui, &st);
+            if let Some(label) = check_rows(ui, &st) {
+                leave_out(d, &mut st, &label);
+            }
             // The rule, its reference and its scope: chosen here, shown above as what was measured.
             ui_kit::section(ui, "edge_suggest_rule", "Rule, Reference and Scope", st.rule != 0 || st.reference != RefChoice::Examples || st.scope != ScopeChoice::Body, |ui| {
                 crate::dialogs::form_row(ui, "Rule", |ui| {
@@ -772,6 +774,7 @@ pub(crate) fn report(app: &SolveApp) -> Value {
             "direction": st.shown.as_ref().and_then(|s| s.answer.direction).map(|v| json!([v.x, v.y, v.z])),
             "elapsed_ms": st.last_ms,
             "accepted_groups": st.accepted.iter().map(|(l, v)| json!({"label": l, "count": v.len()})).collect::<Vec<_>>(),
+            "checking": st.check.as_ref().is_some_and(|c| c.results.lock().is_ok_and(|r| r.iter().any(|(_, ok)| ok.is_none()))),
             "failing_groups": st.check.as_ref().and_then(|c| c.results.lock().ok().map(|r| r.iter().filter(|(_, ok)| *ok == Some(false)).map(|(l, _)| l.clone()).collect::<Vec<_>>())),
         })
     })
@@ -885,27 +888,47 @@ fn spawn_check(
     }
 }
 
-fn check_rows(ui: &mut egui::Ui, st: &State) {
-    let Some(c) = &st.check else { return };
-    let Ok(results) = c.results.lock() else { return };
+/// The result of the group check; returns the group the user chose to leave out.
+fn check_rows(ui: &mut egui::Ui, st: &State) -> Option<String> {
+    let c = st.check.as_ref()?;
+    let results = c.results.lock().ok()?;
     let tr = crate::i18n::tr;
     if results.iter().any(|(_, ok)| ok.is_none()) {
         ui_kit::text(ui, tr("Checking which accepted group fails at this radius…"), ui_kit::Text::Note("suggest_check"));
-        return;
+        return None;
     }
     let failing: Vec<&String> = results.iter().filter(|(_, ok)| *ok == Some(false)).map(|(l, _)| l).collect();
     if failing.is_empty() {
         ui_kit::text(ui, tr("Each accepted group builds alone at this radius; together they do not."), ui_kit::Text::Note("suggest_check"));
-    } else {
-        for l in failing {
-            ui_kit::text(
-                ui,
-                &crate::i18n::format(
-                    "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.",
-                    &[("group", l)],
-                ),
-                ui_kit::Text::Error("suggest_check"),
-            );
+        return None;
+    }
+    let mut out = None;
+    for (k, l) in failing.into_iter().enumerate() {
+        ui_kit::text(
+            ui,
+            &crate::i18n::format(
+                "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.",
+                &[("group", l)],
+            ),
+            ui_kit::Text::Error("suggest_check"),
+        );
+        let b = ui_kit::button(ui, tr("Leave This Group Out"), ui_kit::Button::Small)
+            .on_hover_text(tr("Remove this group's edges from the selection and keep the rest"));
+        crate::scenario::publish_target(&format!("suggest:leave_out:{k}"), b.rect);
+        if b.clicked() {
+            out = Some(l.clone());
         }
     }
+    out
+}
+
+/// Take an accepted group's items back out of the selection.
+fn leave_out(d: &mut Dialog, st: &mut State, label: &str) {
+    let Some(pos) = st.accepted.iter().position(|(l, _)| l == label) else { return };
+    let (_, items) = st.accepted.remove(pos);
+    if let Some(inp) = d.inputs.first_mut() {
+        inp.items.retain(|x| !items.iter().any(|y| same(x, y)));
+    }
+    d.picked_edges.retain(|x| !items.iter().any(|y| same(x, y)));
+    d.focus = true;
 }
