@@ -1,0 +1,72 @@
+{
+  "en": {
+    "tools.saved.conflict": "Conflict: the file changed elsewhere",
+    "tools.saved.saving": "Saving…",
+    "tools.saved.synced_ago": "Saved to the synced folder {minutes} min ago · upload not checked",
+    "tools.saved.synced_now": "Saved to the synced folder just now · upload not checked",
+    "tools.saved.unavailable": "Folder unavailable: not saved"
+  },
+  "pt-BR": {
+    "tools.saved.conflict": "Conflito: o arquivo mudou em outro lugar",
+    "tools.saved.saving": "Salvando…",
+    "tools.saved.synced_ago": "Salvo na pasta sincronizada há {minutes} min · envio não verificado",
+    "tools.saved.synced_now": "Salvo na pasta sincronizada agora · envio não verificado",
+    "tools.saved.unavailable": "Pasta indisponível: não salvo"
+  },
+  "ru": {
+    "tools.saved.conflict": "Конфликт: файл изменён в другом месте",
+    "tools.saved.saving": "Сохранение…",
+    "tools.saved.synced_ago": "Сохранено в синхронизируемую папку {minutes} мин назад · загрузка не проверена",
+    "tools.saved.synced_now": "Сохранено в синхронизируемую папку только что · загрузка не проверена",
+    "tools.saved.unavailable": "Папка недоступна: не сохранено"
+  },
+  "de": {
+    "tools.saved.conflict": "Konflikt: Die Datei wurde anderswo geändert",
+    "tools.saved.saving": "Wird gespeichert…",
+    "tools.saved.synced_ago": "Vor {minutes} Min. im synchronisierten Ordner gespeichert · Upload nicht geprüft",
+    "tools.saved.synced_now": "Gerade im synchronisierten Ordner gespeichert · Upload nicht geprüft",
+    "tools.saved.unavailable": "Ordner nicht verfügbar: nicht gespeichert"
+  },
+  "ja": {
+    "tools.saved.conflict": "競合: ファイルが別の場所で変更されました",
+    "tools.saved.saving": "保存中…",
+    "tools.saved.synced_ago": "{minutes} 分前に同期フォルダーに保存 · アップロード未確認",
+    "tools.saved.synced_now": "同期フォルダーに今保存しました · アップロード未確認",
+    "tools.saved.unavailable": "フォルダーを利用できません: 未保存"
+  },
+  "zh": {
+    "tools.saved.conflict": "冲突：文件已在别处更改",
+    "tools.saved.saving": "正在保存…",
+    "tools.saved.synced_ago": "{minutes} 分钟前已保存到同步文件夹 · 未确认上传",
+    "tools.saved.synced_now": "刚刚已保存到同步文件夹 · 未确认上传",
+    "tools.saved.unavailable": "文件夹不可用：未保存"
+  },
+  "ko": {
+    "tools.saved.conflict": "충돌: 다른 곳에서 파일이 변경됨",
+    "tools.saved.saving": "저장 중…",
+    "tools.saved.synced_ago": "{minutes}분 전 동기화 폴더에 저장됨 · 업로드 확인 안 됨",
+    "tools.saved.synced_now": "방금 동기화 폴더에 저장됨 · 업로드 확인 안 됨",
+    "tools.saved.unavailable": "폴더를 사용할 수 없음: 저장되지 않음"
+  },
+  "vi": {
+    "tools.saved.conflict": "Xung đột: tệp đã bị thay đổi ở nơi khác",
+    "tools.saved.saving": "Đang lưu…",
+    "tools.saved.synced_ago": "Đã lưu vào thư mục đồng bộ {minutes} phút trước · chưa kiểm tra tải lên",
+    "tools.saved.synced_now": "Vừa lưu vào thư mục đồng bộ · chưa kiểm tra tải lên",
+    "tools.saved.unavailable": "Thư mục không khả dụng: chưa lưu"
+  },
+  "ar": {
+    "tools.saved.conflict": "تعارض: تغيّر الملف في مكان آخر",
+    "tools.saved.saving": "جارٍ الحفظ…",
+    "tools.saved.synced_ago": "حُفظ في المجلد المتزامن قبل {minutes} دقيقة · لم يُتحقق من الرفع",
+    "tools.saved.synced_now": "حُفظ في المجلد المتزامن للتو · لم يُتحقق من الرفع",
+    "tools.saved.unavailable": "المجلد غير متاح: لم يُحفظ"
+  },
+  "he": {
+    "tools.saved.conflict": "התנגשות: הקובץ השתנה במקום אחר",
+    "tools.saved.saving": "שומר…",
+    "tools.saved.synced_ago": "נשמר לתיקייה המסונכרנת לפני {minutes} דק׳ · ההעלאה לא נבדקה",
+    "tools.saved.synced_now": "נשמר לתיקייה המסונכרנת זה עתה · ההעלאה לא נבדקה",
+    "tools.saved.unavailable": "התיקייה אינה זמינה: לא נשמר"
+  }
+}

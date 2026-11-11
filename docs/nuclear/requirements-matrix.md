@@ -163,6 +163,21 @@ Audit of threads, selection, Sketch exit, preselection, Cut, expressions, Combin
 | Context-sensitive M (face, edge, body) | Verified (earlier stage) | Verified | `m_on_a_face_edits_the_face_and_never_moves_its_body`, `m_on_an_edge_moves_the_edge_by_rebuilding_its_faces` |
 | Move: editable pivot, Reset Pivot, step presets, point-to-point, World/Local frame | Partial | Implemented, tested | Pivot row with Reset Pivot; edge midpoint pivot; step presets and point-to-point; Frame row (World / Local): Local turns the triad to the pivot pick (a face's normal is Z, a straight edge X, a circle's axis Z) and typed values, drags and turns go along those axes (`local_frame_follows_the_pivot_face_and_moves_along_it`) |
 
+## Audit of 2026-11-11 (final build)
+
+Every request was checked against `nuclear-integration`: the specification, the theme migration,
+the autosave correction, the language settings, the complaints plan (R1-R9, F1-F8) and the later
+feature threads. Rows that earlier sections left Partial or Missing and that are now covered:
+
+| Requirement | Status | Evidence / notes |
+|---|---|---|
+| True save states (unsaved, saving, saved in this folder, sync not verified, destination unavailable, conflict) | Implemented, tested | Status bar and tab row: "Saving…" while a save runs; "Folder unavailable: not saved" when the design's folder is gone; "Conflict: the file changed elsewhere" when another program or computer wrote it; in a synced library "Saved to the synced folder N min ago · upload not checked" (Nuclear sees the folder, never claims the upload). The file is looked at every 3 s, metadata only. `the_save_state_tells_saved_in_the_synced_folder_from_uploaded_and_shows_a_gone_folder_or_a_conflict` |
+| Destination unavailable does not destroy work; conflict detection on return | Implemented, tested | Same test; recovery checkpoints stay local; Save offers Keep Both (conflict copy) |
+| R4: animated tooltips | Implemented, tested | `tool_animation.rs`: a looping picture under the help of Extrude, Press Pull, Offset Face, Fillet, Chamfer, Shell, Hole, Draft, Move, Mirror, both Patterns, Revolve and Combine, in theme colours |
+| Windows portable build | Implemented | GitLab `windows` job (MSVC) and a cross-built x86_64-pc-windows-gnu folder for direct delivery |
+| macOS build | Blocked | Needs a macOS runner: GitLab Free has none; register an own Mac with the tag `macos` or use Premium |
+| Thread root/crest radii, tolerance classes | Missing (kernel limitation) | Unchanged |
+
 ## 21. Acceptance tests covered so far
 
 | # | Test | Status |

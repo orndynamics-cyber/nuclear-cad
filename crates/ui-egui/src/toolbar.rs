@@ -2191,6 +2191,10 @@ fn ribbon_tooltip(app: &SolveApp, response: egui::Response, command: &solidcraft
         if let Some(help) = crate::command_help::help(command.id) {
             ui.add(egui::Label::new(egui::RichText::new(help).color(t.text_dim)).wrap());
         }
+        // A looping picture of what the tool does (R4), while it can be used.
+        if disabled.is_none() && crate::tool_animation::has(command.id) {
+            crate::tool_animation::show(ui, command.id);
+        }
         if let Some(reason) = disabled {
             ui.add(egui::Label::new(egui::RichText::new(app.tr_label(reason)).color(t.text_dim)).wrap());
         }

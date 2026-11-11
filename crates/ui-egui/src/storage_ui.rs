@@ -567,6 +567,51 @@ mod tests {
     }
 
     #[test]
+    fn the_save_state_tells_saved_in_the_synced_folder_from_uploaded_and_shows_a_gone_folder_or_a_conflict() {
+        use crate::nuclear_tools::start::{refresh_save_state, saved_text};
+        let tr = |key: &str| crate::i18n::tr(key).to_string();
+        let (mut app, docs) = app_with_documents("save-state");
+        let synced = docs.join("OneDrive").join("Projects");
+        std::fs::create_dir_all(&synced).unwrap();
+        set_folder(&mut app, Some(synced.clone()), Kind::Synced);
+        wait(&mut app);
+        app.run("solid.box", serde_json::json!({"length":10,"width":10,"height":10})).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.never"), true)));
+
+        let file = synced.join("Bracket.sc");
+        crate::save_job::start(&mut app, "file.save_as", serde_json::json!({"path": file}));
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.saving"), false)), "a save under way says so");
+        crate::save_job::tick(&mut app, true);
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.synced_now"), false)), "saved to the folder, upload not claimed");
+
+        app.run("solid.box", serde_json::json!({"length":5,"width":5,"height":5})).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.unsaved"), true)));
+
+        std::fs::write(&file, b"written by another computer").unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.conflict"), true)), "the file changed elsewhere");
+
+        std::fs::remove_dir_all(&synced).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.unavailable"), true)), "the synced folder is gone");
+        assert!(!synced.exists(), "looking never recreates it");
+
+        // A local library never claims anything about a cloud.
+        let local = docs.join("Local");
+        std::fs::create_dir_all(&local).unwrap();
+        set_folder(&mut app, Some(local.clone()), Kind::Local);
+        wait(&mut app);
+        crate::save_job::start(&mut app, "file.save_as", serde_json::json!({"path": local.join("Bracket.sc")}));
+        crate::save_job::tick(&mut app, true);
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.now"), false)));
+        std::fs::remove_dir_all(&docs).unwrap();
+    }
+
+    #[test]
     fn save_makes_a_version_autosave_does_not_and_lowering_retention_shows_its_cost() {
         let (mut app, docs) = app_with_documents("versions");
         let file = docs.join("Bracket.sc");
