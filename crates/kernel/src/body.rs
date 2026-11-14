@@ -330,16 +330,23 @@ fn refined_with_cache(pm: &PolygonMesh, surf: &mt::Surface, tol: f64, memoize: b
         values.iter().all(|x| x.is_finite()).then(|| values.map(f64::to_bits))
     };
     let cache_limit = cap * 3;
-    let mut singular_cache = std::collections::HashMap::<(u64, u64), bool>::new();
+    // These maps are only looked up, never iterated, so the hasher changes nothing but the time:
+    // a fast seeded one (foldhash) instead of SipHash, whose cost on these 128-byte keys showed
+    // as about 5 % of a modelling session's CPU in the 2026-11-13 profile. Sized up front: they
+    // grow to about one entry per edge.
+    type Fast = foldhash::fast::RandomState;
+    let mut singular_cache = std::collections::HashMap::<(u64, u64), bool, Fast>::with_capacity_and_hasher(tris.len(), Fast::default());
     let mut changed = false;
     for _ in 0..4 {
-        let mut uses: std::collections::HashMap<((i64, i64), (i64, i64)), u32> = std::collections::HashMap::new();
+        let edges = (tris.len() * 3 / 2 + 16).min(cache_limit);
+        let mut uses: std::collections::HashMap<((i64, i64), (i64, i64)), u32, Fast> =
+            std::collections::HashMap::with_capacity_and_hasher(edges, Fast::default());
         for [a, b, c] in &tris {
             for e in [ek(a, b), ek(b, c), ek(c, a)] {
                 *uses.entry(e).or_default() += 1;
             }
         }
-        let mut edge_cache = std::collections::HashMap::<([u64; 8], [u64; 8]), Option<V>>::new();
+        let mut edge_cache = std::collections::HashMap::<([u64; 8], [u64; 8]), Option<V>, Fast>::with_capacity_and_hasher(edges, Fast::default());
         let mut at = |a: &V, b: &V| -> Option<V> {
             let key = if memoize { vertex_key(a).zip(vertex_key(b)).map(|(a, b)| if a < b { (a, b) } else { (b, a) }) } else { None };
             if let Some(key) = key
