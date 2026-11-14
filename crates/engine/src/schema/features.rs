@@ -131,9 +131,16 @@ pub struct ExtrudeParams {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "FromPoint")]
     pub from: Option<FromPoint>,
-    /// How the extrusion combines with existing bodies. Default: new.
+    /// How the extrusion combines with existing bodies. Default: new. `new_component` makes new
+    /// bodies and puts them in a component of their own.
     #[serde(default)]
     pub operation: Option<ExtrudeOperation>,
+    /// With `operation: new`: put the new bodies in a component of their own (New Component).
+    #[serde(default)]
+    pub new_component: Option<bool>,
+    /// The New Component's name. Default: the first new body's name.
+    #[serde(default)]
+    pub component_name: Option<String>,
     /// The bodies a join, cut or intersect works on. Default for a join from a body's face:
     /// that body.
     #[serde(default)]

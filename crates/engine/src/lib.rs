@@ -1810,6 +1810,8 @@ mod tests;
 #[cfg(test)]
 mod thread_tests;
 #[cfg(test)]
+mod tool_matrix_tests;
+#[cfg(test)]
 mod view_bounds_tests;
 #[cfg(test)]
 mod world_placement_cache_tests;
