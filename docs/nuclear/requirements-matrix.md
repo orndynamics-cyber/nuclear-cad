@@ -178,6 +178,17 @@ feature threads. Rows that earlier sections left Partial or Missing and that are
 | macOS build | Blocked | Needs a macOS runner: GitLab Free has none; register an own Mac with the tag `macos` or use Premium |
 | Thread root/crest radii, tolerance classes | Missing (kernel limitation) | Unchanged |
 
+## Audit of 2026-11-13 (tools, save system, performance)
+
+| Requirement | Status | Evidence / notes |
+|---|---|---|
+| Every modelling tool works in every scenario, several times | Implemented, tested | Tool matrix: 171 cases x 3 rounds (extrude, revolve, fillet, chamfer, shell, press pull, offset face, draft, move, combine, sweep, loft, primitives), each checking validity, volume, undo/redo and save/reopen. `tool_matrix_tests::tool_matrix`; study in `tool-study.md` |
+| Shell with no open face (hollow) | Implemented, tested | `solid.shell` with a body and no faces; matrix cases `shell hollow*` |
+| Extrude / Revolve into a new component | Implemented, tested | `new_component_puts_the_new_bodies_in_a_component_of_their_own` |
+| Save never replaces the file with bytes that would not open | Implemented, tested | `write_bytes` opens the bytes in memory first; `save-system.md` |
+| Fewer writes per Ctrl+S in a synced folder | Implemented, tested | `.bak` only when the old file is not already the newest version: about 2x the design instead of 3x. `a_versioned_save_keeps_a_bak_only_of_what_no_version_holds` |
+| Recovery checkpoint after N changes | Implemented, tested | Storage > "Also after N changes" (default 10, 0 = off), once the work pauses 2 s. `a_checkpoint_follows_enough_changes_once_the_work_pauses` |
+
 ## 21. Acceptance tests covered so far
 
 | # | Test | Status |
