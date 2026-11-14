@@ -436,6 +436,10 @@ pub struct Session {
     render_jobs: render_jobs::Jobs,
     /// The visibility the design file holds (what `is_dirty` compares with).
     saved_visibility: Visibility,
+    /// Whether `doc` differs from `saved`, for the pair it was worked out for: the app asks every
+    /// frame for every open tab, and comparing two large designs field by field (a design undone
+    /// back to what is saved is a different value, equal in content) is not free.
+    dirty_memo: std::sync::Mutex<Option<(Arc<Document>, Arc<Document>, bool)>>,
     /// States to go back to (`edit.checkpoint`, `edit.restore_checkpoint`): how batches of
     /// commands are undone however long the undo history is.
     pub(crate) checkpoints: Vec<Checkpoint>,
@@ -604,6 +608,7 @@ impl Session {
             next_checkpoint: 1,
             replacements: 0,
             saved_visibility: visibility.clone(),
+            dirty_memo: Default::default(),
             visibility,
             camera: None,
             render_viewport: None,
@@ -647,7 +652,26 @@ impl Session {
 
     /// The design has changes not in its file: in the document, or in what is hidden.
     pub fn is_dirty(&self) -> bool {
-        (!Arc::ptr_eq(&self.doc, &self.saved) && *self.doc != *self.saved) || self.visibility != self.saved_visibility
+        self.visibility != self.saved_visibility || self.design_differs_from_saved()
+    }
+
+    /// `doc` and `saved` differ in content, worked out once per pair (see `dirty_memo`).
+    fn design_differs_from_saved(&self) -> bool {
+        if Arc::ptr_eq(&self.doc, &self.saved) {
+            return false;
+        }
+        if let Ok(memo) = self.dirty_memo.lock()
+            && let Some((doc, saved, differs)) = memo.as_ref()
+            && Arc::ptr_eq(doc, &self.doc)
+            && Arc::ptr_eq(saved, &self.saved)
+        {
+            return *differs;
+        }
+        let differs = *self.doc != *self.saved;
+        if let Ok(mut memo) = self.dirty_memo.lock() {
+            *memo = Some((self.doc.clone(), self.saved.clone(), differs));
+        }
+        differs
     }
     pub fn mark_saved(&mut self) {
         self.saved = self.doc.clone();
@@ -754,6 +778,10 @@ impl Session {
         // to a new address behind the crash journal's back, #7502) and no stale lookup outlives it.
         if let Ok(mut index) = self.placement_index_cache.lock() {
             *index = None;
+        }
+        // The dirty answer was for the design as it was, and holds it: let it go too.
+        if let Ok(mut memo) = self.dirty_memo.lock() {
+            *memo = None;
         }
         Arc::make_mut(&mut self.doc)
     }
@@ -1145,6 +1173,9 @@ impl Session {
             if let Ok(mut index) = self.placement_index_cache.lock() {
                 *index = None;
             }
+            if let Ok(mut memo) = self.dirty_memo.lock() {
+                *memo = None;
+            }
             self.model.adopt_solved_sketches(Arc::make_mut(&mut self.doc));
         }
         Ok(())
@@ -1449,6 +1480,7 @@ impl Session {
             render_viewport: self.render_viewport.clone(),
             render_jobs: self.render_jobs.scratch(),
             saved_visibility: self.saved_visibility.clone(),
+            dirty_memo: Default::default(),
             #[cfg(test)]
             evaluations: 0,
             motion_traces: self.motion_traces.clone(),

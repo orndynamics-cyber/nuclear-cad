@@ -933,10 +933,7 @@ fn check_rows(ui: &mut egui::Ui, st: &State) -> Option<String> {
     for (k, l) in failing.into_iter().enumerate() {
         ui_kit::text(
             ui,
-            &crate::i18n::format(
-                "“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.",
-                &[("group", l)],
-            ),
+            &crate::i18n::format("“{group}” cannot be built at this radius. Its edges are marked in the view and stay selected.", &[("group", l)]),
             ui_kit::Text::Error("suggest_check"),
         );
         let b = ui_kit::button(ui, tr("Leave This Group Out"), ui_kit::Button::Small)

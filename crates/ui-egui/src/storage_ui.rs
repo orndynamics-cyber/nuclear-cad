@@ -446,6 +446,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     ui_kit::text(ui, crate::i18n::tr("prefs.minutes"), ui_kit::Text::Inline);
                 }
             });
+            if app.autosave_minutes > 0.0 {
+                ui.horizontal(|ui| {
+                    ui_kit::text(ui, crate::i18n::tr("storage.autosave_changes"), ui_kit::Text::Inline);
+                    ui_kit::settings_number(ui, &mut app.preferences.autosave_after_changes, 0..=1000, 1.0);
+                });
+            }
             ui_kit::text(ui, crate::i18n::tr("storage.autosave_note"), ui_kit::Text::Note("storage:autosave_note"));
             let label = if app.recoverable.is_empty() {
                 crate::i18n::tr("storage.recover").to_string()

@@ -166,6 +166,22 @@ impl History {
     /// Record `bytes` (the design file as just saved) as a new version and prune by `retention`.
     /// `None` when they equal the newest version (nothing new to keep).
     pub fn publish(&self, bytes: &[u8], kind: Kind, restored_from: Option<u32>, retention: Retention) -> Result<Option<Version>> {
+        self.publish_with(bytes, kind, restored_from, retention, true)
+    }
+
+    /// [`publish`](Self::publish) for bytes the caller has already opened ([`solidcraft_io::read_design`])
+    /// in memory, as a save does before it replaces the file: the new version is still read back
+    /// and its hash compared, but not opened a second time.
+    pub fn publish_checked(&self, bytes: &[u8], kind: Kind, restored_from: Option<u32>, retention: Retention) -> Result<Option<Version>> {
+        self.publish_with(bytes, kind, restored_from, retention, false)
+    }
+
+    /// The newest version, if there is one.
+    pub fn newest(&self) -> Result<Option<Version>> {
+        Ok(self.read_index()?.versions.pop())
+    }
+
+    fn publish_with(&self, bytes: &[u8], kind: Kind, restored_from: Option<u32>, retention: Retention, open: bool) -> Result<Option<Version>> {
         let mut index = self.read_index()?;
         let sha256 = sha256_hex(bytes);
         if kind != Kind::Restore && index.versions.last().is_some_and(|v| v.sha256 == sha256) {
@@ -186,7 +202,7 @@ impl History {
             let _ = fs::remove_file(&path);
             return Err(EngineError::Other(format!("versions: {} did not read back as written", path.display())));
         }
-        if let Err(e) = solidcraft_io::read_design(&back) {
+        if open && let Err(e) = solidcraft_io::read_design(&back) {
             let _ = fs::remove_file(&path);
             return Err(EngineError::Other(format!("versions: the new version does not open: {e}")));
         }

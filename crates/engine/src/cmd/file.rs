@@ -420,7 +420,33 @@ fn rename_design(s: &mut Session, from: &str, to: &str) {
     }
 }
 
-fn write(s: &mut Session, path: &str, format: &str, compression: &str, preview: bool, cache: bool, overwrite: bool) -> Result<Value> {
+/// How a save writes the design's file.
+struct WriteOptions<'a> {
+    format: &'a str,
+    compression: &'a str,
+    preview: bool,
+    cache: bool,
+    overwrite: bool,
+    /// Keep the file being replaced as `<file>.bak`.
+    backup: bool,
+}
+
+impl<'a> WriteOptions<'a> {
+    fn of(p: &'a Value, path: &str) -> WriteOptions<'a> {
+        WriteOptions {
+            format: str_(p, "format").unwrap_or(default_design_format(path)),
+            compression: str_(p, "compression").unwrap_or("fast"),
+            preview: bool_(p, "preview").unwrap_or(false),
+            cache: bool_(p, "cache").unwrap_or(true),
+            overwrite: bool_(p, "overwrite").unwrap_or(false),
+            backup: true,
+        }
+    }
+}
+
+/// Write the design to `path`. The reply, and the bytes written (what a version records).
+fn write(s: &mut Session, path: &str, o: &WriteOptions) -> Result<(Value, Vec<u8>)> {
+    let overwrite = o.overwrite;
     solidcraft_io::vfs::check(path).map_err(|e| EngineError::Other(e.to_string()))?;
     if s.path.as_deref() == Some(path) {
         if s.read_only {
@@ -438,7 +464,7 @@ fn write(s: &mut Session, path: &str, format: &str, compression: &str, preview: 
     if let Some((from, to)) = &renamed {
         rename_design(s, from, to);
     }
-    let r = write_file(s, path, format, compression, preview, cache);
+    let r = write_file(s, path, o);
     if r.is_err()
         && let Some((from, to)) = &renamed
     {
@@ -447,13 +473,13 @@ fn write(s: &mut Session, path: &str, format: &str, compression: &str, preview: 
     r
 }
 
-fn write_file(s: &mut Session, path: &str, format: &str, compression: &str, preview: bool, cache: bool) -> Result<Value> {
-    let compression = match compression {
+fn write_file(s: &mut Session, path: &str, o: &WriteOptions) -> Result<(Value, Vec<u8>)> {
+    let compression = match o.compression {
         "fast" => solidcraft_io::DesignCompression::Fast,
         "compact" => solidcraft_io::DesignCompression::Compact,
         _ => return Err(bad("file.save", "compression must be fast or compact")),
     };
-    write_bytes(s, path, format, compression, preview, cache)
+    write_bytes(s, path, o.format, compression, o.preview, o.cache, o.backup)
 }
 
 fn write_bytes(
@@ -463,19 +489,25 @@ fn write_bytes(
     compression: solidcraft_io::DesignCompression,
     preview: bool,
     cache: bool,
-) -> Result<Value> {
+    backup: bool,
+) -> Result<(Value, Vec<u8>)> {
     let bytes = match format {
         "container" => s.design_container_at(Some(path), compression, preview, cache)?,
         "json" => solidcraft_io::write_design(&s.design_at(Some(path))),
         _ => return Err(bad("file.save", "format must be container or json")),
     };
-    // Atomic, keeping the version being replaced as `<file>.bak`.
-    solidcraft_io::write_atomic(std::path::Path::new(path), &bytes, true).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    // Bytes that would not open again never replace the user's file: checked in memory first,
+    // before anything is written (a version made from them needs no second check).
+    solidcraft_io::read_design(&bytes)
+        .map_err(|e| EngineError::Other(format!("{path}: the design did not save correctly, the file was left as it was: {e}")))?;
+    // Atomic, keeping the version being replaced as `<file>.bak` unless it is already kept as a
+    // version.
+    solidcraft_io::write_atomic(std::path::Path::new(path), &bytes, backup).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
     s.path = Some(path.to_string());
     s.disk = solidcraft_io::design_lock::stamp(path);
     s.read_only = false;
     s.mark_saved();
-    Ok(json!({"path": path, "bytes": bytes.len(), "name": s.doc.name}))
+    Ok((json!({"path": path, "bytes": bytes.len(), "name": s.doc.name}), bytes))
 }
 
 impl Session {
@@ -597,16 +629,25 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let kind = version_kind(p, "file.save")?;
     let retention = retention(p, "file.save")?;
-    let out = write(
-        s,
-        &path,
-        str_(p, "format").unwrap_or(default_design_format(&path)),
-        str_(p, "compression").unwrap_or("fast"),
-        bool_(p, "preview").unwrap_or(false),
-        bool_(p, "cache").unwrap_or(true),
-        bool_(p, "overwrite").unwrap_or(false),
-    )?;
-    Ok(with_version(out, &path, kind, retention))
+    let mut o = WriteOptions::of(p, &path);
+    o.backup = !old_file_is_newest_version(&path, kind, retention);
+    let (out, bytes) = write(s, &path, &o)?;
+    Ok(with_version(out, &path, &bytes, kind, retention))
+}
+
+/// The file at `path` is byte for byte the newest of its versions, and stays kept as a version
+/// after this save adds one: a `.bak` copy of it would only duplicate that version (and, in a
+/// synced folder, upload the whole design once more).
+fn old_file_is_newest_version(path: &str, kind: Option<crate::versions::Kind>, retention: crate::versions::Retention) -> bool {
+    if kind.is_none() || default_design_format(path) == "json" || matches!(retention, crate::versions::Retention::Last(0 | 1)) {
+        return false;
+    }
+    let Ok(Some(newest)) = crate::versions::History::of(std::path::Path::new(path)).and_then(|h| h.newest()) else { return false };
+    // The size first: most files that differ are told apart without being read.
+    if std::fs::metadata(path).map(|m| m.len()).ok() != Some(newest.bytes) {
+        return false;
+    }
+    std::fs::read(path).is_ok_and(|old| crate::versions::sha256_hex(&old) == newest.sha256)
 }
 
 /// `version`: whether a save records a permanent version (`manual`: the app's Save and Ctrl+S)
@@ -634,16 +675,14 @@ fn retention(p: &Value, cmd: &str) -> Result<crate::versions::Retention> {
 
 /// Record the file just saved at `path` as a version. The save itself has succeeded: a version
 /// that cannot be made is reported in the reply (`version_error`), never undoes the save.
-fn with_version(mut out: Value, path: &str, kind: Option<crate::versions::Kind>, retention: crate::versions::Retention) -> Value {
+fn with_version(mut out: Value, path: &str, bytes: &[u8], kind: Option<crate::versions::Kind>, retention: crate::versions::Retention) -> Value {
     let Some(kind) = kind else { return out };
     // Plain JSON designs are written for other tools to read; versions are of containers.
     if default_design_format(path) == "json" {
         return out;
     }
-    let made = crate::versions::History::of(std::path::Path::new(path)).and_then(|h| {
-        let bytes = std::fs::read(path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-        h.publish(&bytes, kind, None, retention)
-    });
+    // The bytes just written (and already checked to open): the file is not read back again.
+    let made = crate::versions::History::of(std::path::Path::new(path)).and_then(|h| h.publish_checked(bytes, kind, None, retention));
     match made {
         Ok(Some(v)) => out["version"] = json!(v.number),
         Ok(None) => out["version"] = Value::Null,
@@ -734,16 +773,10 @@ fn save_as(s: &mut Session, p: &Value) -> Result<Value> {
     let path = path_arg(p, "file.save_as")?.to_string();
     let kind = version_kind(p, "file.save_as")?;
     let retention = retention(p, "file.save_as")?;
-    let out = write(
-        s,
-        &path,
-        str_(p, "format").unwrap_or(default_design_format(&path)),
-        str_(p, "compression").unwrap_or("fast"),
-        bool_(p, "preview").unwrap_or(false),
-        bool_(p, "cache").unwrap_or(true),
-        bool_(p, "overwrite").unwrap_or(false),
-    )?;
-    Ok(with_version(out, &path, kind, retention))
+    let mut o = WriteOptions::of(p, &path);
+    o.backup = !old_file_is_newest_version(&path, kind, retention);
+    let (out, bytes) = write(s, &path, &o)?;
+    Ok(with_version(out, &path, &bytes, kind, retention))
 }
 
 /// A mesh export's `quality`: standard (as every export was) unless asked for (#4747).
@@ -1801,6 +1834,38 @@ mod tests {
         assert_eq!(s.execute("inspect.measure", &json!({})).unwrap()["body_count"], 2);
         assert!(s.execute("file.save", &json!({})).is_err());
         assert_eq!(h.list().unwrap().len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A save that records a version keeps no `.bak` of a file that is already the newest
+    /// version (in a synced folder that copy was one more whole design to upload); a file that
+    /// is not one (changed elsewhere, or about to be pruned) is still kept as `.bak`.
+    #[test]
+    fn a_versioned_save_keeps_a_bak_only_of_what_no_version_holds() {
+        let dir = solidcraft_io::vfs::temp_dir().join(format!("nuclear-save-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Plate.sc");
+        let bak = solidcraft_io::backup_path(&file);
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length":10,"width":20,"height":30})).unwrap();
+        assert_eq!(s.execute("file.save_as", &json!({"path":file, "version":"manual"})).unwrap()["version"], 1);
+        s.execute("solid.box", &json!({"length":5,"width":5,"height":5})).unwrap();
+        assert_eq!(s.execute("file.save", &json!({"version":"manual"})).unwrap()["version"], 2);
+        assert!(!bak.exists(), "the file replaced was version 1");
+        let h = crate::versions::History::of(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), h.read(2).unwrap(), "the version is the file as saved");
+        // Changed elsewhere: those bytes are in no version, so they are kept.
+        std::fs::write(&file, b"someone else's bytes").unwrap();
+        s.execute("solid.box", &json!({"length":1,"width":1,"height":1})).unwrap();
+        assert_eq!(s.execute("file.save", &json!({"version":"manual", "overwrite": true})).unwrap()["version"], 3);
+        assert_eq!(std::fs::read(&bak).unwrap(), b"someone else's bytes");
+        // Keeping one version prunes the one the file was: it is kept as .bak.
+        std::fs::remove_file(&bak).unwrap();
+        s.execute("solid.box", &json!({"length":2,"width":2,"height":2})).unwrap();
+        let v3 = h.read(3).unwrap();
+        assert_eq!(s.execute("file.save", &json!({"version":"manual", "keep": 1})).unwrap()["version"], 4);
+        assert_eq!(std::fs::read(&bak).unwrap(), v3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

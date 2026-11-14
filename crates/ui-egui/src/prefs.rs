@@ -1007,6 +1007,10 @@ preference_settings! {
     storage_folder: String = String::new();
     /// Ordinary versions Save keeps of each design (0: all); protected versions are kept besides.
     versions_keep: u32 = 20, PAGE_GENERAL;
+    /// Besides the interval, write a recovery checkpoint once this many changes are unsaved in
+    /// it and the user pauses (`recovery_ui::IDLE_BEFORE_CHECKPOINT`); 0: only the interval, as
+    /// before. Spec §6: a crash then loses at most a few changes, not minutes of work.
+    autosave_after_changes: u32 = 10, PAGE_GENERAL;
     /// The largest STEP or import file opened, in MB (#4086): from the default (512) up to 16 GB.
     /// `--max-file-size` overrides it for one run. The browser keeps the default.
     max_step_file_mb: u64 = DEFAULT_STEP_MB, PAGE_GENERAL;

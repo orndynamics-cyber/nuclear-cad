@@ -12,6 +12,10 @@ use crate::ui_kit;
 /// A command that ran at least this long counts as a big operation: autosave right after it.
 pub const BIG_OPERATION_MS: f64 = 1500.0;
 
+/// After `autosave_after_changes` changes, the checkpoint waits for this pause in the work, so
+/// it is not written in the middle of a burst of edits.
+pub const IDLE_BEFORE_CHECKPOINT: Duration = Duration::from_secs(2);
+
 /// A tab's autosaver has no clock of its own: [`tick`] tells it when its turn has come.
 const SHARED_CADENCE: Duration = Duration::MAX;
 
@@ -21,6 +25,11 @@ pub struct Autosaves {
     pub interval: Duration,
     pub(crate) active: Option<Autosaver>,
     last_at: Instant,
+    /// Changes to the active design since its last checkpoint: each new design value counts one
+    /// (the address it is at; only ever compared, never followed).
+    changes: u32,
+    seen_doc: usize,
+    last_change: Instant,
 }
 
 impl Autosaves {
@@ -59,11 +68,25 @@ fn save_slot(dir: &Path, slot: &mut Option<Autosaver>, session: &Session, due: b
 
 /// Autosave every open design on the shared cadence, or a tab after its big operation.
 pub fn tick(app: &mut SolveApp) {
-    let big = std::mem::take(&mut app.big_operation);
+    let mut big = std::mem::take(&mut app.big_operation);
     let Some(a) = app.autosave.as_mut() else { return };
     let due = a.last_at.elapsed() >= a.interval;
     if due {
         a.last_at = Instant::now();
+    }
+    // Enough changes and a pause: the active design's checkpoint now, not at the next interval.
+    let doc = std::sync::Arc::as_ptr(&app.session.doc) as usize;
+    if doc != a.seen_doc {
+        a.seen_doc = doc;
+        a.last_change = Instant::now();
+        a.changes = a.changes.saturating_add(1);
+    }
+    let after = app.preferences.autosave_after_changes;
+    if app.autosave_minutes > 0.0 && after > 0 && a.changes >= after && a.last_change.elapsed() >= IDLE_BEFORE_CHECKPOINT {
+        big = true;
+    }
+    if due || big || !app.session.is_dirty() {
+        a.changes = 0;
     }
     let mut error = None;
     for slot in app.docs.background_mut() {
@@ -89,7 +112,15 @@ pub fn start(app: &mut SolveApp, dir: &std::path::Path, interval: std::time::Dur
     match Autosaver::new(dir, SHARED_CADENCE) {
         Ok(a) => {
             app.recoverable = recovery::orphans(dir);
-            app.autosave = Some(Autosaves { dir: dir.to_path_buf(), interval, active: Some(a), last_at: Instant::now() });
+            app.autosave = Some(Autosaves {
+                dir: dir.to_path_buf(),
+                interval,
+                active: Some(a),
+                last_at: Instant::now(),
+                changes: 0,
+                seen_doc: 0,
+                last_change: Instant::now(),
+            });
         }
         Err(e) => app.set_status(format!("autosave is off: {e}"), true),
     }
@@ -508,6 +539,36 @@ mod tests {
         app.autosave.as_mut().unwrap().last_at = Instant::now() - Duration::from_secs(1);
         tick_and_wait(&mut app);
         assert_eq!(entries(&dir).len(), 2, "changed preferences apply to every tab");
+        drop(app);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Spec §6: besides the interval, a checkpoint follows a number of changes once the work
+    /// pauses, so a crash loses a few changes rather than minutes; 0 turns that off.
+    #[test]
+    fn a_checkpoint_follows_enough_changes_once_the_work_pauses() {
+        let (mut app, dir) = app("changes", Duration::from_secs(3600));
+        // A tab of its own: its autosaver is made when its first checkpoint is due.
+        documents::new_tab(&mut app);
+        let paused = |app: &mut SolveApp| app.autosave.as_mut().unwrap().last_change = Instant::now() - IDLE_BEFORE_CHECKPOINT;
+        // Off (0): only the interval writes, however many changes.
+        app.preferences.autosave_after_changes = 0;
+        for _ in 0..3 {
+            edit(&mut app);
+            tick_and_wait(&mut app);
+        }
+        paused(&mut app);
+        tick_and_wait(&mut app);
+        assert!(entries(&dir).is_empty(), "turned off");
+        // On: three changes are there, but the work has not paused yet.
+        app.preferences.autosave_after_changes = 3;
+        edit(&mut app);
+        tick_and_wait(&mut app);
+        assert!(entries(&dir).is_empty(), "enough changes, but no pause yet");
+        paused(&mut app);
+        tick_and_wait(&mut app);
+        assert_eq!(entries(&dir).len(), 1, "enough changes and a pause: a checkpoint");
+        assert_eq!(entries(&dir)[0].features, 4);
         drop(app);
         fs::remove_dir_all(dir).unwrap();
     }

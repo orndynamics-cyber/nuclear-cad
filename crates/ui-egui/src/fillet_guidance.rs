@@ -356,7 +356,8 @@ pub(crate) fn rows(app: &SolveApp, ui: &mut egui::Ui, status: Option<Status>) ->
                         if best > lo {
                             let mut v = current.map(|(r, _)| r).filter(|r| r.is_finite()).unwrap_or(s).clamp(lo, best);
                             let before = v;
-                            let slider = crate::ui_kit::slider(ui, &mut v, lo..=best, crate::ui_kit::Slider { show_value: false, ..Default::default() });
+                            let slider =
+                                crate::ui_kit::slider(ui, &mut v, lo..=best, crate::ui_kit::Slider { show_value: false, ..Default::default() });
                             crate::scenario::publish_target("fillet:guidance_slider", slider.rect);
                             if slider.changed() && (v - before).abs() > 1e-12 {
                                 chosen = Some(solidcraft_engine::guidance::round_down(v).max(lo));
