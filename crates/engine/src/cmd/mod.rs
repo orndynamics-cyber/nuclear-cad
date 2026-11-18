@@ -42,6 +42,7 @@ pub(crate) use features::profiles as feature_profiles;
 pub(crate) use features::{EdgeRefForm, axis_dir_form, edge_ref_form, sketch_key};
 pub use features::{auto_operation, extrude_reach, shown_scope};
 pub use join_pieces::{Addition, addition};
+pub use mesh::health as mesh_health;
 pub use parts::MODELED_FALLBACK as PARTS_MODELED_FALLBACK;
 pub use problems::list as model_problems;
 pub use sketch::dimension_roles;

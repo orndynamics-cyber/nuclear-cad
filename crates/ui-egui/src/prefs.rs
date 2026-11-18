@@ -955,6 +955,9 @@ preference_settings! {
     /// A small dot at every vertex wherever edges are drawn (#7834). Off by default: the viewport
     /// draws edges only, as it always has.
     vertex_markers: bool = false => check("Vertex markers", "Show a small dot at every vertex wherever edges are drawn");
+    /// Mesh bodies (Insert Mesh) show their triangles as thin lines where they are not too
+    /// small on screen (`mesh_wire`). Off: only their open sides and creases, as before.
+    mesh_triangles: bool = true, PAGE_GRAPHICS => check_id("settings.mesh_triangles");
     /// How finely the viewport tessellates curved faces and edges: `coarse`, `normal`, `fine` or
     /// `ultra` (#1287). Only the display plan the viewport draws; never the design or exports.
     display_quality: String = "normal".into(), PAGE_GRAPHICS;
@@ -996,6 +999,9 @@ preference_settings! {
     /// a double-click in the browser activates every component and one in the view does nothing,
     /// as before.
     double_click_components: bool = true, PAGE_DESIGN => check_id("settings.double_click_components");
+    /// A mesh body with holes, overfull or flipped sides is offered a repair (`mesh_health`).
+    /// Off: no offer; Repair Mesh is still in the SURFACE tab.
+    mesh_health_offer: bool = true, PAGE_DESIGN => check_id("settings.mesh_health_offer");
     /// Reopen the saved designs that were open when the app was last closed (#5542).
     reopen_designs: bool = true, PAGE_GENERAL;
     /// Those designs' files, in tab order, as the last quit left them.
