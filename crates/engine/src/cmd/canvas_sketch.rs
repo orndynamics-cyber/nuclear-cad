@@ -244,6 +244,26 @@ mod tests {
         assert!(r["holes"].as_u64().unwrap() >= 1, "{r}");
     }
 
+    /// A pen drawing photographed under uneven light (the left side in shadow, at half the
+    /// brightness): the light is evened out first, so it still reads as the same line drawing
+    /// rather than the shadow becoming one big shape.
+    #[test]
+    fn uneven_light_is_evened_out_before_tracing() {
+        let mut img = line_drawing();
+        for (x, _, px) in img.enumerate_pixels_mut() {
+            let f = 0.5 + 0.5 * x as f64 / 300.0;
+            for c in 0..3 {
+                px.0[c] = (px.0[c] as f64 * f) as u8;
+            }
+        }
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": png(&img), "plane": "XY", "width": 150})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({})).unwrap();
+        assert_eq!(r["method"], "centerline", "{r}");
+        let (_, biggest) = sketch_lengths(&s, r["sketch"].as_u64().unwrap());
+        assert!((biggest - 110.0 * 60.0).abs() < 110.0 * 60.0 * 0.04, "the rectangle, not the shadow: {biggest} {r}");
+    }
+
     /// Sensitivity decides what counts as drawing: a light grey square is found when the
     /// sensitivity is high and left out when it is low.
     #[test]

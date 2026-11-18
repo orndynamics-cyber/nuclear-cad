@@ -129,7 +129,7 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     // The image's outline, so it reads as the thing being worked on.
     let border: Vec<Pos2> = c.world_corners(&plane).iter().filter_map(|w| proj.to_screen(*w)).collect();
     if border.len() == 4 {
-        painter.add(egui::Shape::closed_line(border, Stroke::new(1.2, tk.accent.gamma_multiply(0.8))));
+        painter.add(egui::Shape::closed_line(border, Stroke::new(1.0, tk.text_dim)));
     }
     if m.trace.is_some() {
         preview(painter, proj, &c, &plane, tk.accent);

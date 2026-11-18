@@ -164,8 +164,105 @@ impl Prepared {
         }
         let border: Vec<f64> = border.into_iter().flatten().copied().collect();
         let dark_border = !border.is_empty() && border.iter().sum::<f64>() / border.len() as f64 > 0.5;
+        // Even out the light: the paper (bright, or dark under a light drawing) as one level.
+        let mut paper: Vec<f64> = ink.iter().map(|v| if dark_border { *v } else { 1.0 - v }).collect();
+        flatten_light(&mut paper, w, h);
+        let ink = paper.iter().map(|v| if dark_border { *v } else { 1.0 - v }).collect();
         Some(Prepared { w, h, ink, dark_border })
     }
+}
+
+/// Uneven light (a shadow, a gradient, a vignette on a photographed page): the paper's
+/// brightness is modelled as a smooth surface and divided out, so one threshold fits the whole
+/// picture. The surface is a quadratic fitted to the brightest tenth of each of 8 × 8 tiles
+/// (where the paper shows), leaving out tiles much darker than the fit (all drawing). A picture
+/// lit evenly is left as it is.
+fn flatten_light(paper: &mut [f64], w: usize, h: usize) {
+    const TILES: usize = 8;
+    if w < TILES * 2 || h < TILES * 2 {
+        return;
+    }
+    let basis = |x: f64, y: f64| -> [f64; 6] {
+        let (u, v) = (x / w as f64 - 0.5, y / h as f64 - 0.5);
+        [1.0, u, v, u * u, v * v, u * v]
+    };
+    let mut samples = Vec::with_capacity(TILES * TILES);
+    for ty in 0..TILES {
+        for tx in 0..TILES {
+            let (x0, x1) = (tx * w / TILES, (tx + 1) * w / TILES);
+            let (y0, y1) = (ty * h / TILES, (ty + 1) * h / TILES);
+            let mut vals: Vec<f64> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x)).filter_map(|i| paper.get(i).copied()).collect();
+            if vals.is_empty() {
+                continue;
+            }
+            vals.sort_by(f64::total_cmp);
+            let p90 = vals.get(vals.len() * 9 / 10).copied().unwrap_or(1.0);
+            samples.push((basis((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0), p90));
+        }
+    }
+    let mut keep = vec![true; samples.len()];
+    let mut coef = None;
+    for _ in 0..3 {
+        let used: Vec<&([f64; 6], f64)> = samples.iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s).collect();
+        if used.len() < 12 {
+            return;
+        }
+        let Some(c) = least_squares(&used) else { return };
+        for (k, (b, p)) in keep.iter_mut().zip(&samples) {
+            let fit: f64 = b.iter().zip(&c).map(|(x, y)| x * y).sum();
+            *k = p - fit > -0.08;
+        }
+        coef = Some(c);
+    }
+    let Some(c) = coef else { return };
+    let model = |x: f64, y: f64| -> f64 { basis(x, y).iter().zip(&c).map(|(a, b)| a * b).sum::<f64>().clamp(0.05, 1.5) };
+    let fits: Vec<f64> = samples.iter().map(|(b, _)| b.iter().zip(&c).map(|(a, b)| a * b).sum::<f64>()).collect();
+    let (lo, hi) = fits.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    // Evenly lit: nothing to do (and nothing changes for clean pictures).
+    if !(hi - lo > 0.05) {
+        return;
+    }
+    for y in 0..h {
+        for x in 0..w {
+            if let Some(v) = paper.get_mut(y * w + x) {
+                *v = (*v / model(x as f64 + 0.5, y as f64 + 0.5)).clamp(0.0, 1.0);
+            }
+        }
+    }
+}
+
+/// Least squares for `value ≈ basis · c` (normal equations, Gaussian elimination with pivoting).
+#[allow(clippy::needless_range_loop)]
+fn least_squares(samples: &[&([f64; 6], f64)]) -> Option<[f64; 6]> {
+    let mut a = [[0.0f64; 7]; 6];
+    for (b, v) in samples {
+        for i in 0..6 {
+            for j in 0..6 {
+                a[i][j] += b[i] * b[j];
+            }
+            a[i][6] += b[i] * v;
+        }
+    }
+    for col in 0..6 {
+        let pivot = (col..6).max_by(|x, y| a[*x][col].abs().total_cmp(&a[*y][col].abs()))?;
+        if a[pivot][col].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(col, pivot);
+        for row in 0..6 {
+            if row != col {
+                let f = a[row][col] / a[col][col];
+                for k in col..7 {
+                    a[row][k] -= f * a[col][k];
+                }
+            }
+        }
+    }
+    let mut out = [0.0; 6];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = a[i][6] / a[i][i];
+    }
+    out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
 /// A piece of a traced curve, ending at its last point.
