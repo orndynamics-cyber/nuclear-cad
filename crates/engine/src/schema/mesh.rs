@@ -95,6 +95,8 @@ pub struct MeshRepairResult {
     /// Holes left open.
     pub open_holes: usize,
     pub inverted_pieces: usize,
+    /// Open sides split where a neighbour's corner lies on them (T-junctions), closing the crack.
+    pub split_edges: usize,
     /// Nothing needed fixing: the design is unchanged.
     pub unchanged: bool,
     /// The body's health after the repair.

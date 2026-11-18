@@ -22,7 +22,8 @@
     "mesh_health.repaired": "Repaired “{body}”: {changes}.",
     "mesh_health.still_open": "“{body}” is still open after the repair; Convert Mesh needs a closed mesh.",
     "settings.mesh_health_offer": "Offer to repair inserted meshes with holes",
-    "settings.mesh_triangles": "Show mesh triangles"
+    "settings.mesh_triangles": "Show mesh triangles",
+    "mesh_health.did_split": "cracks closed: {count}"
   },
   "pt-BR": {
     "cmd.mesh.check": "Verificar malha",
@@ -47,7 +48,8 @@
     "mesh_health.repaired": "“{body}” reparada: {changes}.",
     "mesh_health.still_open": "“{body}” continua aberta depois do reparo; o Converter malha precisa de uma malha fechada.",
     "settings.mesh_health_offer": "Oferecer reparo de malhas inseridas com buracos",
-    "settings.mesh_triangles": "Mostrar os triângulos das malhas"
+    "settings.mesh_triangles": "Mostrar os triângulos das malhas",
+    "mesh_health.did_split": "frestas fechadas: {count}"
   },
   "ru": {
     "cmd.mesh.check": "Проверить сетку",
@@ -72,7 +74,8 @@
     "mesh_health.repaired": "«{body}» исправлена: {changes}.",
     "mesh_health.still_open": "«{body}» осталась открытой после исправления; «Преобразовать сетку» требует замкнутую сетку.",
     "settings.mesh_health_offer": "Предлагать исправить вставленные сетки с отверстиями",
-    "settings.mesh_triangles": "Показывать треугольники сеток"
+    "settings.mesh_triangles": "Показывать треугольники сеток",
+    "mesh_health.did_split": "закрыто щелей: {count}"
   },
   "de": {
     "cmd.mesh.check": "Netz prüfen",
@@ -97,7 +100,8 @@
     "mesh_health.repaired": "„{body}“ repariert: {changes}.",
     "mesh_health.still_open": "„{body}“ ist nach der Reparatur noch offen; „Netz konvertieren“ braucht ein geschlossenes Netz.",
     "settings.mesh_health_offer": "Reparatur eingefügter Netze mit Löchern anbieten",
-    "settings.mesh_triangles": "Dreiecke von Netzen anzeigen"
+    "settings.mesh_triangles": "Dreiecke von Netzen anzeigen",
+    "mesh_health.did_split": "Risse geschlossen: {count}"
   },
   "ja": {
     "cmd.mesh.check": "メッシュをチェック",
@@ -122,7 +126,8 @@
     "mesh_health.repaired": "「{body}」を修復しました: {changes}。",
     "mesh_health.still_open": "修復後も「{body}」は開いています。「メッシュを変換」には閉じたメッシュが必要です。",
     "settings.mesh_health_offer": "穴のある挿入メッシュの修復を提案する",
-    "settings.mesh_triangles": "メッシュの三角形を表示"
+    "settings.mesh_triangles": "メッシュの三角形を表示",
+    "mesh_health.did_split": "閉じた隙間: {count}"
   },
   "zh": {
     "cmd.mesh.check": "检查网格",
@@ -147,7 +152,8 @@
     "mesh_health.repaired": "已修复“{body}”:{changes}。",
     "mesh_health.still_open": "修复后“{body}”仍未封闭;“转换网格”需要封闭的网格。",
     "settings.mesh_health_offer": "为有孔洞的插入网格提供修复",
-    "settings.mesh_triangles": "显示网格三角形"
+    "settings.mesh_triangles": "显示网格三角形",
+    "mesh_health.did_split": "已闭合裂缝:{count}"
   },
   "ko": {
     "cmd.mesh.check": "메시 검사",
@@ -172,7 +178,8 @@
     "mesh_health.repaired": "\"{body}\" 복구됨: {changes}.",
     "mesh_health.still_open": "복구 후에도 \"{body}\"이(가) 열려 있습니다. \"메시 변환\"에는 닫힌 메시가 필요합니다.",
     "settings.mesh_health_offer": "구멍이 있는 삽입 메시의 복구 제안",
-    "settings.mesh_triangles": "메시 삼각형 표시"
+    "settings.mesh_triangles": "메시 삼각형 표시",
+    "mesh_health.did_split": "닫은 틈: {count}"
   },
   "vi": {
     "cmd.mesh.check": "Kiểm tra lưới",
@@ -197,7 +204,8 @@
     "mesh_health.repaired": "Đã sửa “{body}”: {changes}.",
     "mesh_health.still_open": "“{body}” vẫn hở sau khi sửa; Chuyển đổi lưới cần lưới khép kín.",
     "settings.mesh_health_offer": "Đề nghị sửa lưới đã chèn có lỗ",
-    "settings.mesh_triangles": "Hiện tam giác của lưới"
+    "settings.mesh_triangles": "Hiện tam giác của lưới",
+    "mesh_health.did_split": "khe nứt đã khép: {count}"
   },
   "ar": {
     "cmd.mesh.check": "فحص الشبكة",
@@ -222,7 +230,8 @@
     "mesh_health.repaired": "تم إصلاح «{body}»: {changes}.",
     "mesh_health.still_open": "ما زالت «{body}» مفتوحة بعد الإصلاح؛ يحتاج «تحويل الشبكة» إلى شبكة مغلقة.",
     "settings.mesh_health_offer": "اقتراح إصلاح الشبكات المُدرجة التي فيها ثقوب",
-    "settings.mesh_triangles": "إظهار مثلثات الشبكات"
+    "settings.mesh_triangles": "إظهار مثلثات الشبكات",
+    "mesh_health.did_split": "شقوق أُغلقت: {count}"
   },
   "he": {
     "cmd.mesh.check": "בדיקת רשת",
@@ -247,6 +256,7 @@
     "mesh_health.repaired": "„{body}” תוקנה: {changes}.",
     "mesh_health.still_open": "„{body}” עדיין פתוחה אחרי התיקון; „המרת רשת” צריכה רשת סגורה.",
     "settings.mesh_health_offer": "הצעה לתקן רשתות שהוכנסו ויש בהן חורים",
-    "settings.mesh_triangles": "הצגת המשולשים של רשתות"
+    "settings.mesh_triangles": "הצגת המשולשים של רשתות",
+    "mesh_health.did_split": "סדקים שנסגרו: {count}"
   }
 }

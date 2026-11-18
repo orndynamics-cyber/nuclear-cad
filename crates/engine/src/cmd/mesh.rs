@@ -45,7 +45,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              repeated and extra triangles, turns the triangles one way, fills the holes and turns the body outward, in the \
              Insert Mesh feature itself (one undo step) → {body, feature, welded_vertices, removed_degenerate, \
              removed_duplicate, removed_non_manifold, removed_pieces, flipped_triangles, filled_holes, added_triangles, \
-             open_holes, inverted_pieces, unchanged, after: <mesh.check row>}. Then mesh.convert can take a closed body",
+             open_holes, inverted_pieces, split_edges, unchanged, after: <mesh.check row>}. Then mesh.convert can take a closed body",
         ),
     CommandSpec::new("mesh.convert", "Convert Mesh", convert)
         .icon("import")
@@ -273,6 +273,7 @@ fn repair(s: &mut Session, p: &Value) -> Result<Value> {
         added_triangles: report.added_triangles,
         open_holes: report.open_holes,
         inverted_pieces: report.inverted_pieces,
+        split_edges: report.split_edges,
         unchanged,
         after,
     };

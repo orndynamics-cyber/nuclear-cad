@@ -102,6 +102,8 @@ pub struct RepairReport {
     pub open_holes: usize,
     /// Closed pieces turned inside out.
     pub inverted_pieces: usize,
+    /// Open sides split at a vertex lying on them (T-junctions), so they meet their neighbours.
+    pub split_edges: usize,
 }
 
 impl RepairReport {
@@ -115,6 +117,7 @@ impl RepairReport {
             + self.flipped_triangles
             + self.filled_holes
             + self.inverted_pieces
+            + self.split_edges
             > 0
     }
 }
@@ -252,6 +255,7 @@ pub fn repair(positions: &[Vec3], triangles: &[[u32; 3]], options: &RepairOption
             tris.retain(|t| !labels.get(t[0] as usize).and_then(|l| *l).and_then(|l| small.get(l).copied()).unwrap_or(false));
         }
     }
+    report.split_edges = split_t_junctions(&points, &mut tris, tol);
     report.flipped_triangles = orient(&mut tris);
     if options.fill_holes {
         let (filled, added, open) = fill_holes(&mut points, &mut tris);
@@ -518,6 +522,109 @@ fn orient(tris: &mut [[u32; 3]]) -> usize {
         }
     }
     flipped
+}
+
+/// Most splits [`split_t_junctions`] makes.
+const MAX_SPLITS: usize = 1_000_000;
+
+/// Split each open side that another open side's vertex lies on (a T-junction: one face cut
+/// finer than its neighbour along their common edge), so the sides on both faces match and
+/// meet. Returns the sides split.
+fn split_t_junctions(points: &[Vec3], tris: &mut Vec<[u32; 3]>, tol: f64) -> usize {
+    let mut splits = 0;
+    for _pass in 0..64 {
+        let all = sides(tris);
+        // Open sides as their triangle runs them, with the triangle.
+        let open: Vec<(u32, u32, usize)> = all
+            .chunk_by(|a, b| (a.0, a.1) == (b.0, b.1))
+            .filter_map(|g| match g {
+                [one] => Some(if one.3 { (one.0, one.1, one.2 as usize) } else { (one.1, one.0, one.2 as usize) }),
+                _ => None,
+            })
+            .collect();
+        if open.is_empty() {
+            break;
+        }
+        let mut ends: Vec<u32> = open.iter().flat_map(|&(a, b, _)| [a, b]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        // A grid of the open sides' ends, cells about a typical open side long.
+        let mut lengths: Vec<f64> = open
+            .iter()
+            .filter_map(|&(a, b, _)| Some(points.get(a as usize)?.dist(*points.get(b as usize)?)))
+            .filter(|l| l.is_finite() && *l > 0.0)
+            .collect();
+        if lengths.is_empty() {
+            break;
+        }
+        let mid = lengths.len() / 2;
+        let cell = lengths.select_nth_unstable_by(mid, f64::total_cmp).1.max(tol * 4.0);
+        let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
+        let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
+        for &v in &ends {
+            if let Some(p) = points.get(v as usize) {
+                grid.entry(key(*p)).or_default().push(v);
+            }
+        }
+        let mut split_tri: HashMap<usize, (u32, u32, u32)> = HashMap::new();
+        for &(a, b, t) in &open {
+            if split_tri.contains_key(&t) {
+                continue;
+            }
+            let (Some(&pa), Some(&pb)) = (points.get(a as usize), points.get(b as usize)) else { continue };
+            let d = pb - pa;
+            let len2 = d.dot(d);
+            if !(len2 > 0.0) {
+                continue;
+            }
+            let (lo, hi) = (key(pa.min(pb)), key(pa.max(pb)));
+            // A side crossing very many cells is walked only near its ends' cells.
+            let cells = (hi.0 - lo.0 + 1).saturating_mul(hi.1 - lo.1 + 1).saturating_mul(hi.2 - lo.2 + 1);
+            if cells > 4096 {
+                continue;
+            }
+            let mut best: Option<(f64, u32)> = None;
+            for x in lo.0 - 1..=hi.0 + 1 {
+                for y in lo.1 - 1..=hi.1 + 1 {
+                    for z in lo.2 - 1..=hi.2 + 1 {
+                        for &v in grid.get(&(x, y, z)).into_iter().flatten() {
+                            if v == a || v == b {
+                                continue;
+                            }
+                            let Some(&pv) = points.get(v as usize) else { continue };
+                            let s = (pv - pa).dot(d) / len2;
+                            if !(s > 1e-9 && s < 1.0 - 1e-9) {
+                                continue;
+                            }
+                            if pv.dist(pa + d * s) <= tol && best.is_none_or(|(bs, _)| s < bs) {
+                                best = Some((s, v));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, v)) = best {
+                split_tri.insert(t, (a, b, v));
+            }
+        }
+        if split_tri.is_empty() {
+            break;
+        }
+        for (t, (a, b, v)) in split_tri {
+            let Some(tri) = tris.get(t).copied() else { continue };
+            // The corner opposite the side, keeping the triangle's turn: (a, b, c) → (a, v, c), (v, b, c).
+            let Some(c) = tri.iter().copied().find(|&x| x != a && x != b) else { continue };
+            if let Some(slot) = tris.get_mut(t) {
+                *slot = [a, v, c];
+            }
+            tris.push([v, b, c]);
+            splits += 1;
+            if splits >= MAX_SPLITS {
+                return splits;
+            }
+        }
+    }
+    splits
 }
 
 /// Fill every ring of open sides with triangles. Returns the holes filled, the triangles added
@@ -915,6 +1022,24 @@ mod tests {
         assert_eq!((u.len(), r.removed_pieces), (16, 0));
         let (_, u, r) = repair(&p, &t, &RepairOptions { min_piece_triangles: 5, ..RepairOptions::default() }).unwrap();
         assert_eq!((u.len(), r.removed_pieces), (12, 1));
+    }
+
+    #[test]
+    fn a_t_junction_is_split_so_the_faces_meet_without_slivers() {
+        // A box whose top is cut in two along x = 5 but whose side walls are not: the cut's
+        // ends lie on the walls' top sides.
+        let (mut p, t) = cube(10., 10., 10.);
+        p.extend([Vec3::new(5., 0., 10.), Vec3::new(5., 10., 10.)]); // 8, 9
+        let mut t: Vec<[u32; 3]> = t.into_iter().filter(|t| !t.iter().all(|&v| v >= 4)).collect();
+        t.extend([[4, 8, 9], [4, 9, 7], [8, 5, 6], [8, 6, 9]]);
+        let c = check(&p, &t).unwrap();
+        assert!(!c.is_closed());
+        let (q, u, r) = repair(&p, &t, &RepairOptions::default()).unwrap();
+        assert_eq!(r.split_edges, 2, "{r:?}");
+        assert_eq!(r.filled_holes, 0, "nothing left to fill: {r:?}");
+        let after = check(&q, &u).unwrap();
+        assert!(after.is_closed(), "{after:?}");
+        assert!((volume(&q, &u) - 1000.0).abs() < 1e-9);
     }
 
     #[test]

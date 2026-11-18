@@ -277,6 +277,7 @@ pub(crate) fn repair_summary(name: &str, r: &serde_json::Value) -> String {
     };
     add("mesh_health.did_fill", n("filled_holes"));
     add("mesh_health.did_weld", n("welded_vertices"));
+    add("mesh_health.did_split", n("split_edges"));
     add("mesh_health.did_flip", n("flipped_triangles"));
     add("mesh_health.did_remove", n("removed_degenerate") + n("removed_duplicate") + n("removed_non_manifold") + n("removed_pieces"));
     if parts.is_empty() {
