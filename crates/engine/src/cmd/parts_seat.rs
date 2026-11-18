@@ -195,7 +195,9 @@ fn hole_on_wall(shown: &[Shown<'_>], at: Vec3) -> Option<(Vec3, Vec3, f64, Vec3,
                 let axis: Vec3 = c.axis.into();
                 let v = local - c.axis_point;
                 let along = v.dot(axis);
-                if ((v - axis * along).len() - c.radius).abs() > 1e-3 || along < c.start - 1e-6 || along > c.end + 1e-6 {
+                // A pick lies on the drawn facets, inside the true wall by up to their sag.
+                let on_wall = (0.03 * c.radius).max(1e-3);
+                if ((v - axis * along).len() - c.radius).abs() > on_wall || along < c.start - 1e-6 || along > c.end + 1e-6 {
                     continue;
                 }
                 let world_axis = apply_vector(&b.to_world, axis).normalized()?;
@@ -270,10 +272,35 @@ fn surround(shown: &[Shown<'_>], e: Vec3, n: Vec3, r: f64, reach: f64) -> SeatKi
 /// planar face without a hole gives the plane at the pick.
 /// `skip`: bodies the seat is not looked for on, nor measured against (fasteners already
 /// placed: a screw in a hole must not make it look closed, a washer must not look like a boss).
-pub(super) fn find(st: &ModelState, at: Vec3, entrance: Entrance, skip: &dyn Fn(&solidcraft_doc::ModelBody) -> bool) -> Result<Seat, String> {
+/// `circle`: the round edge that was picked (centre, unit normal, radius, world), when the pick
+/// was one: the part goes on its axis whatever the faces around it are.
+pub(super) fn find(
+    st: &ModelState,
+    at: Vec3,
+    circle: Option<Circle>,
+    entrance: Entrance,
+    skip: &dyn Fn(&solidcraft_doc::ModelBody) -> bool,
+) -> Result<Seat, String> {
     let shown = bodies(st, skip);
     let reach = shown.iter().map(|b| b.mesh.bounds()).fold(solidcraft_geom::Aabb3::EMPTY, |a, b| a.union(&b)).diagonal().max(1.0) * 2.0;
-    let Some((_, axis, r, a, b)) = hole_at(&shown, at) else {
+    // A round edge picked: the hole whose wall it bounds, found from a point on the edge itself;
+    // a hole on another axis (a cross hole met by the pick) is not it.
+    let hole = match circle {
+        Some(c) => {
+            let (u, v) = across(c.axis);
+            [u, v, u * -1.0, v * -1.0]
+                .iter()
+                .find_map(|d| hole_at(&shown, c.center + *d * c.radius).filter(|h| on_axis(h, &c)))
+                .or_else(|| hole_at(&shown, at).filter(|h| on_axis(h, &c)))
+        }
+        None => hole_at(&shown, at),
+    };
+    let Some((_, axis, r, a, b)) = hole else {
+        // No hole wall the kernel knows as a cylinder (a mesh, a faceted import, a wall made of
+        // many faces): the round edge picked, else a round outline of the facets at the pick.
+        if let Some(c) = circle.filter(|c| c.radius.is_finite() && c.radius > 1e-6).or_else(|| rim_at(&shown, at)) {
+            return circle_seat(&shown, &c, at, entrance, reach);
+        }
         return face_seat(&shown, at);
     };
     // Each end's outward direction points away from the other end.
@@ -321,6 +348,190 @@ pub(super) fn find(st: &ModelState, at: Vec3, entrance: Entrance, skip: &dyn Fn(
     }
     let kind = surround(&shown, e, n, r, reach);
     Ok(Seat { kind, point: e, normal: n, hole: Some(2.0 * r), other, ambiguous })
+}
+
+/// A circle in the world: a round edge, or a hole's rim.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Circle {
+    pub center: Vec3,
+    /// Unit normal of its plane (either way).
+    pub axis: Vec3,
+    pub radius: f64,
+}
+
+/// Whether a hole found by its wall is the one `c` bounds: the same axis and radius.
+fn on_axis(h: &(Vec3, Vec3, f64, Vec3, Vec3), c: &Circle) -> bool {
+    let (p, axis, r, ..) = *h;
+    let off = (c.center - p) - axis * (c.center - p).dot(axis);
+    axis.dot(c.axis).abs() > 0.99 && off.len() <= (0.1 * c.radius).max(1e-3) && (r - c.radius).abs() <= (0.15 * c.radius).max(1e-3)
+}
+
+/// The seat of a hole known by its rim circle alone (no cylindrical wall to read): the part goes
+/// on the circle's axis, in by the side the material is not on, with the hole's diameter.
+fn circle_seat(shown: &[Shown<'_>], c: &Circle, at: Vec3, entrance: Entrance, reach: f64) -> Result<Seat, String> {
+    let r = c.radius;
+    let axis = c.axis.normalized().ok_or("the picked circle has no plane")?;
+    // The material is on the side whose surface around the rim is level with it: seen from that
+    // side's outside, the surface just past the rim stands at the circle's plane.
+    let level = |n: Vec3| height(shown, c.center, n, 1.25 * r + 0.05, reach).map(f64::abs);
+    let n = match (level(axis), level(axis * -1.0)) {
+        (Some(up), Some(down)) if down < up => axis * -1.0,
+        (None, Some(_)) => axis * -1.0,
+        _ => axis,
+    };
+    // How deep the hole goes: through the material beside it (a through hole's other end), or
+    // to a bottom met inside it (a blind hole).
+    let (u, _) = across(n);
+    let eps = (0.02 * r).max(1e-3);
+    let wall = ray(shown, c.center + u * (1.25 * r + 0.05) - n * eps, n * -1.0).map(|t| t + eps);
+    let bottom = ray(shown, c.center + u * (0.5 * r) - n * eps, n * -1.0).map(|t| t + eps);
+    let through = match (wall, bottom) {
+        (Some(w), Some(b)) => b > w - eps * 2.0,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let other = match wall {
+        Some(w) if through && w > eps => Some(c.center - n * w),
+        _ => None,
+    };
+    let (e, n, other) = match (entrance, other) {
+        (Entrance::Other, Some(o)) => (o, n * -1.0, Some(c.center)),
+        (Entrance::Near(p), Some(o)) if p.dist(o) < p.dist(c.center) => (o, n * -1.0, Some(c.center)),
+        _ => (c.center, n, other),
+    };
+    let _ = at;
+    let kind = surround(shown, e, n, r, reach);
+    Ok(Seat { kind, point: e, normal: n, hole: Some(2.0 * r), other, ambiguous: false })
+}
+
+/// A round outline of the shown facets at a pick: the rim of a hole in a body whose wall the
+/// kernel does not know as a cylinder (a mesh, an import faceted into many faces). The drawn
+/// edges are read first, then the facets' sharp creases. The pick must be on the rim, or on the
+/// wall just below it, or on the face within a third of the radius of it.
+fn rim_at(shown: &[Shown<'_>], at: Vec3) -> Option<Circle> {
+    let score = |pts: &[Vec3]| -> Option<(f64, Circle)> {
+        let c = fit_circle(pts)?;
+        let v = at - c.center;
+        let along = v.dot(c.axis);
+        let radial = (v - c.axis * along).len();
+        let near = (0.35 * c.radius).max(0.3);
+        // On the rim or the face round it, or on the wall below it.
+        if along.abs() <= near && (radial - c.radius).abs() <= near {
+            Some(((radial - c.radius).abs() + along.abs(), c))
+        } else if (radial - c.radius).abs() <= (0.08 * c.radius).max(0.05) && along.abs() <= 3.0 * c.radius {
+            Some(((radial - c.radius).abs() + 0.25 * along.abs(), c))
+        } else {
+            None
+        }
+    };
+    let best = |found: Vec<(f64, Circle)>| found.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c);
+    best(shown.iter().flat_map(|b| b.mesh.edges.iter().filter_map(|e| score(e)).collect::<Vec<_>>()).collect())
+        .or_else(|| best(shown.iter().flat_map(|b| crease_loops(&b.mesh, at).iter().filter_map(|l| score(l)).collect::<Vec<_>>()).collect()))
+}
+
+/// The circle through a closed loop of points, when they all lie on one (to 2% of its radius):
+/// at least 8 points, closed, in one plane.
+fn fit_circle(pts: &[Vec3]) -> Option<Circle> {
+    let mut pts: Vec<Vec3> = pts.to_vec();
+    if pts.len() >= 2 && pts.first()?.dist(*pts.last()?) <= 1e-9 {
+        pts.pop();
+    }
+    let n = pts.len();
+    if n < 8 {
+        return None;
+    }
+    let (a, b, c) = (*pts.first()?, *pts.get(n / 3)?, *pts.get(2 * n / 3)?);
+    let (u, v) = (b - a, c - a);
+    let w = u.cross(v);
+    if !(w.len2() > u.len2() * v.len2() * 1e-12) {
+        return None;
+    }
+    let center = a + (v * u.len2() - u * v.len2()).cross(w) * (1.0 / (2.0 * w.len2()));
+    let axis = w.normalized()?;
+    let radius = center.dist(a);
+    if !(radius.is_finite() && radius > 1e-4) {
+        return None;
+    }
+    let tol = 0.02 * radius;
+    let on = pts.iter().all(|p| (p.dist(center) - radius).abs() <= tol && (*p - center).dot(axis).abs() <= tol);
+    // A closed loop: the points go all the way round (no gap wider than a third of a turn).
+    let longest = pts.iter().zip(pts.iter().cycle().skip(1)).map(|(p, q)| p.dist(*q)).fold(0.0, f64::max);
+    (on && longest < radius).then_some(Circle { center, axis, radius })
+}
+
+/// Closed chains of the mesh's sharp creases (more than 30° between the facets on each side)
+/// near `at`, each as its points in order. Points within a millionth of the mesh's size are one.
+fn crease_loops(mesh: &Mesh, at: Vec3) -> Vec<Vec<Vec3>> {
+    use std::collections::HashMap;
+    let size = mesh.bounds().diagonal().max(1e-6);
+    let q = size * 1e-6;
+    let key = |p: Vec3| ((p.x / q).round() as i64, (p.y / q).round() as i64, (p.z / q).round() as i64);
+    let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut pos: Vec<Vec3> = Vec::new();
+    let mut id = |p: Vec3| -> u32 {
+        let next = u32::try_from(pos.len()).unwrap_or(u32::MAX);
+        *ids.entry(key(p)).or_insert_with(|| {
+            pos.push(p);
+            next
+        })
+    };
+    // Each edge's facet normals; only triangles near the pick count.
+    let reach = size * 0.25;
+    let mut edges: HashMap<(u32, u32), Vec<Vec3>> = HashMap::new();
+    for t in &mesh.triangles {
+        let Some([a, b, c]) = mesh.tri(t) else { continue };
+        if a.dist(at).min(b.dist(at)).min(c.dist(at)) > reach {
+            continue;
+        }
+        let Some(n) = (b - a).cross(c - a).normalized() else { continue };
+        let (ia, ib, ic) = (id(a), id(b), id(c));
+        for (x, y) in [(ia, ib), (ib, ic), (ic, ia)] {
+            edges.entry((x.min(y), x.max(y))).or_default().push(n);
+        }
+    }
+    let crease = 30f64.to_radians().cos();
+    let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
+    for ((x, y), ns) in &edges {
+        let sharp = match ns.as_slice() {
+            [n1, n2] => n1.dot(*n2) < crease,
+            _ => false,
+        };
+        if sharp {
+            next.entry(*x).or_default().push(*y);
+            next.entry(*y).or_default().push(*x);
+        }
+    }
+    // Walk each chain of points with two creases; keep those that close.
+    let mut seen = std::collections::HashSet::new();
+    let mut loops = Vec::new();
+    for (&start, around) in &next {
+        if seen.contains(&start) || around.len() != 2 {
+            continue;
+        }
+        let mut chain = vec![start];
+        seen.insert(start);
+        let (mut prev, mut cur) = (start, around.first().copied().unwrap_or(start));
+        let mut closed = false;
+        for _ in 0..100_000 {
+            if cur == start {
+                closed = true;
+                break;
+            }
+            let Some(nb) = next.get(&cur).filter(|n| n.len() == 2) else { break };
+            if !seen.insert(cur) {
+                break;
+            }
+            chain.push(cur);
+            let step = if nb.first() == Some(&prev) { nb.get(1) } else { nb.first() };
+            let Some(&step) = step else { break };
+            prev = cur;
+            cur = step;
+        }
+        if closed && chain.len() >= 8 {
+            loops.push(chain.iter().filter_map(|i| pos.get(*i as usize).copied()).collect());
+        }
+    }
+    loops
 }
 
 /// The diameter of the smaller hole below a counterbore's shoulder: where the shoulder ends

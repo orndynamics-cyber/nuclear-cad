@@ -3005,6 +3005,43 @@ pub(crate) fn occurrence_origin(app: &SolveApp, occurrence: u64) -> Option<solid
     Some(solidcraft_engine::doc::apply_point(&solidcraft_engine::doc::mat_mul(&parent, &own), solidcraft_engine::geom::Vec3::ZERO))
 }
 
+/// The middle of the box round an occurrence's bodies, its subcomponents' included, where they
+/// stand in the world: what a component's move turns about, so a component of several parts
+/// turns about its middle, not about an origin that may lie far from them. `None` when it has no
+/// shown body. Without a `path`, the first placement of the occurrence from the root.
+pub(crate) fn occurrence_centre(app: &SolveApp, occurrence: u64, path: &[u64]) -> Option<solidcraft_engine::geom::Vec3> {
+    let path = if path.is_empty() { occurrence_root_path(app, occurrence)? } else { path.to_vec() };
+    let names = app.session.occurrence_bodies(&path, true).ok()?;
+    let world = app.session.world_state();
+    let mut b = solidcraft_engine::geom::Aabb3::EMPTY;
+    for name in names.iter() {
+        if let Some(body) = world.body(name) {
+            let x = body.mesh_bounds();
+            if !x.is_empty() {
+                b = b.union(&x);
+            }
+        }
+    }
+    (!b.is_empty() && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].iter().all(|v| v.is_finite())).then(|| (b.min + b.max) * 0.5)
+}
+
+/// The path from the root to an occurrence, by its parents (the first placement of each).
+fn occurrence_root_path(app: &SolveApp, occurrence: u64) -> Option<Vec<u64>> {
+    let occurrences = &app.session.doc.occurrences;
+    let mut path = vec![occurrence];
+    let mut parent = occurrences.iter().find(|o| o.id == occurrence)?.parent;
+    while parent != 0 {
+        let up = occurrences.iter().find(|o| o.component == parent)?;
+        if path.contains(&up.id) || path.len() > 64 {
+            return None;
+        }
+        path.push(up.id);
+        parent = up.parent;
+    }
+    path.reverse();
+    Some(path)
+}
+
 /// The names the Bodies folder lists at the top level, for tests.
 #[cfg(test)]
 pub(crate) fn body_rows(app: &SolveApp) -> Vec<String> {

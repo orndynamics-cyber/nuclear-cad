@@ -6,6 +6,7 @@
 use crate::ui_kit::{choice_row, text_row};
 use egui::vec2;
 use serde_json::{Value, json};
+use solidcraft_engine::geom::Vec3;
 use solidcraft_engine::{Sel, Session};
 
 use crate::SolveApp;
@@ -100,8 +101,10 @@ pub struct Pt {
     /// Index into the family's lengths (none: the default length).
     pub length: Option<usize>,
     pub name: String,
-    /// The (family, size, length) the picture shows (the texture is kept in egui's memory).
-    pub picture: Option<(usize, usize, Option<usize>)>,
+    /// The part parameters the picture shows (the texture is kept in egui's memory).
+    pub picture: Option<Value>,
+    /// The picture being drawn off the window thread, for these parameters.
+    pub picture_job: Option<(Value, Pending<Option<egui::ColorImage>>)>,
     /// The library, read once.
     pub lib: Option<Vec<Family>>,
     /// Index into the family's drives.
@@ -118,6 +121,58 @@ pub struct Pt {
     pub washer: bool,
     /// The last `parts.fit` answer and the parameters it was for.
     pub fit: Option<(Value, Result<Value, String>)>,
+    /// The `parts.fit` being worked out off the window thread, for these parameters.
+    pub fit_job: Option<(Value, Pending<Result<Value, String>>)>,
+}
+
+/// A result worked out on a thread of its own, so a slow part (a modeled thread, a large model
+/// to find the hole in) never holds the window still: the dialog shows that it is loading and
+/// takes the result the frame it is ready. On the web, where there are no threads, it is worked
+/// out at once.
+#[derive(Clone)]
+pub struct Pending<T>(std::sync::Arc<std::sync::Mutex<Option<T>>>);
+
+impl<T> std::fmt::Debug for Pending<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pending")
+    }
+}
+
+impl<T: Send + 'static> Pending<T> {
+    /// Start `work`; `ctx` is asked to draw again when it is done.
+    pub fn start(ctx: Option<egui::Context>, name: &str, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let out = slot.clone();
+            let run = move || {
+                // A panic in the kernel is caught there; one here only loses this result.
+                let v = work();
+                if let Ok(mut o) = out.lock() {
+                    *o = Some(v);
+                }
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            };
+            if let Err(e) = std::thread::Builder::new().name(name.to_string()).spawn(run) {
+                log::warn!("{name}: no thread ({e})");
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (ctx, name);
+            if let Ok(mut o) = slot.lock() {
+                *o = Some(work());
+            }
+        }
+        Pending(slot)
+    }
+
+    /// The result, once (`None` while it is still being worked out).
+    pub fn take(&self) -> Option<T> {
+        self.0.lock().ok().and_then(|mut o| o.take())
+    }
 }
 
 impl Pt {
@@ -136,7 +191,14 @@ impl Pt {
             offset: String::new(),
             washer: false,
             fit: None,
+            picture_job: None,
+            fit_job: None,
         }
+    }
+
+    /// A picture, a fit or the placed part is still being worked out.
+    pub fn loading(&self) -> bool {
+        self.picture_job.is_some() || self.fit_job.is_some()
     }
 }
 
@@ -157,6 +219,12 @@ fn library(app: &mut SolveApp) -> Vec<Family> {
 
 /// The insert command's parameters for the picks.
 pub fn insert_params(lib: &[Family], k: &Pt, hole: Option<&Sel>) -> Result<Value, String> {
+    insert_params_on(lib, k, hole, None)
+}
+
+/// [`insert_params`] with the circle of the round edge picked as the hole (centre, normal,
+/// radius): the part goes on its axis, not at the point the pick landed on along the edge.
+pub fn insert_params_on(lib: &[Family], k: &Pt, hole: Option<&Sel>, circle: Option<(Vec3, Vec3, f64)>) -> Result<Value, String> {
     let f = lib.get(k.family).ok_or("the parts library is empty")?;
     let (size, _) = f.sizes.get(k.size).ok_or("pick a size")?;
     let mut p = json!({"family": f.id, "size": size});
@@ -175,8 +243,11 @@ pub fn insert_params(lib: &[Family], k: &Pt, hole: Option<&Sel>) -> Result<Value
         p["detail"] = json!(d);
     }
     match hole {
-        Some(Sel::Face { point, .. } | Sel::Edge { point, .. }) => {
+        Some(h @ (Sel::Face { point, .. } | Sel::Edge { point, .. })) => {
             p["at"] = json!([point.x, point.y, point.z]);
+            if let (Sel::Edge { .. }, Some((c, n, r))) = (h, circle) {
+                p["circle"] = json!({"center": [c.x, c.y, c.z], "axis": [n.x, n.y, n.z], "radius": r});
+            }
             if k.other_end {
                 p["entrance"] = json!("other");
             }
@@ -204,6 +275,14 @@ pub fn insert_params(lib: &[Family], k: &Pt, hole: Option<&Sel>) -> Result<Value
     Ok(p)
 }
 
+/// The circle of a round edge picked as the hole, where the model stands.
+fn hole_circle(app: &SolveApp, hole: Option<&Sel>) -> Option<(Vec3, Vec3, f64)> {
+    match hole {
+        Some(Sel::Edge { body, index, .. }) => crate::dialogs::edge_circle(&app.session, body, *index),
+        _ => None,
+    }
+}
+
 /// Where the Length list opens for a size: the index of the length an insert of it gets when
 /// none is asked for, which `parts.library` reports beside the size's table values. The list
 /// carries no item of its own for it, so a size whose default is missing opens on the first.
@@ -216,16 +295,27 @@ fn default_length(f: &Family, size: usize, lengths: &[f64]) -> usize {
         .unwrap_or(0)
 }
 
-/// A picture of the part alone.
-fn picture(p: &Value) -> Option<egui::ColorImage> {
-    let mut s = Session::default();
+/// The parameters the picture of the part alone is drawn from: placed at the origin, and at
+/// Standard detail rather than with its thread modeled (the view's live preview shows that).
+fn picture_params(p: &Value) -> Value {
     let mut q = p.clone();
     if let Value::Object(m) = &mut q {
-        m.remove("at");
+        for key in ["at", "entrance", "flip", "offset", "washer", "name"] {
+            m.remove(key);
+        }
+        if m.get("detail").and_then(Value::as_str) == Some("modeled") {
+            m.remove("detail");
+        }
         m.insert("point".into(), json!([0.0, 0.0, 0.0]));
         m.insert("direction".into(), json!([0.0, 0.0, 1.0]));
     }
-    s.execute("parts.insert", &q).ok()?;
+    q
+}
+
+/// A picture of the part alone.
+fn picture(q: &Value) -> Option<egui::ColorImage> {
+    let mut s = Session::default();
+    s.execute("parts.insert", q).ok()?;
     crate::home::thumbnail(&s)
 }
 
@@ -277,6 +367,12 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
     if !f.details.is_empty() {
         let labels: Vec<&str> = DETAILS.iter().map(|(_, l)| *l).collect();
         choice_row(ui, "Detail", "pt_detail", &mut k.detail, &labels);
+        // Fusion's Modeled box: the thread cut into the shank, in one click (Detail's third level).
+        let mut modeled = k.detail == 2;
+        crate::ui_kit::checkbox_grid(ui, &mut [("Modeled", &mut modeled)], 2);
+        if modeled != (k.detail == 2) {
+            k.detail = if modeled { 2 } else { 1 };
+        }
         let hint = match k.detail {
             0 => "Head and shank only, for large assemblies: no recess, chamfers or thread",
             2 => "The thread is cut into the shank: heavier, for close-ups and checks",
@@ -301,28 +397,51 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
         });
     }
     text_row(ui, "Name", &mut k.name, crate::i18n::tr("parts.automatic_name"));
-    // The part, and its table values.
-    let key = (k.family, k.size, k.length);
+    // The part, and its table values. The picture is drawn off the window thread: a part can take
+    // a while to build, and the window must never stop while it does. The last picture stays up,
+    // marked as loading, until the new one is ready.
     let tex_id = egui::Id::new("sc_part_picture");
-    if k.picture != Some(key) {
-        let tex = insert_params(&lib, k, None)
-            .ok()
-            .and_then(|p| picture(&p))
-            .map(|img| ui.ctx().load_texture("sc_part_picture", img, egui::TextureOptions::LINEAR));
+    if let Ok(q) = insert_params(&lib, k, None).map(|p| picture_params(&p))
+        && k.picture.as_ref() != Some(&q)
+        && k.picture_job.as_ref().is_none_or(|(asked, _)| *asked != q)
+    {
+        let ask = q.clone();
+        k.picture_job = Some((q, Pending::start(Some(ui.ctx().clone()), "part picture", move || picture(&ask))));
+    }
+    if let Some((asked, job)) = &k.picture_job
+        && let Some(img) = job.take()
+    {
+        let tex = img.map(|img| ui.ctx().load_texture("sc_part_picture", img, egui::TextureOptions::LINEAR));
         ui.data_mut(|d| match tex {
             Some(t) => {
                 d.insert_temp(tex_id, t);
             }
             None => d.remove::<egui::TextureHandle>(tex_id),
         });
-        k.picture = Some(key);
+        k.picture = Some(asked.clone());
+        k.picture_job = None;
     }
-    ui.vertical(|ui| match ui.data(|d| d.get_temp::<egui::TextureHandle>(tex_id)) {
-        Some(tx) => {
-            ui.add(egui::Image::new(&tx).fit_to_exact_size(vec2(180.0, 112.0)).corner_radius(t.radius_sm));
+    let drawing = k.picture_job.is_some();
+    ui.vertical(|ui| {
+        match ui.data(|d| d.get_temp::<egui::TextureHandle>(tex_id)) {
+            Some(tx) if k.picture.is_some() => {
+                // While the next one is drawn, the last picture is shown faded.
+                let fade = if drawing { 0.45 } else { 1.0 };
+                ui.scope(|ui| {
+                    ui.set_opacity(fade);
+                    ui.add(egui::Image::new(&tx).fit_to_exact_size(vec2(180.0, 112.0)).corner_radius(t.radius_sm));
+                });
+            }
+            _ if drawing => {}
+            _ => {
+                crate::ui_kit::text(ui, crate::i18n::tr_label("no picture"), crate::ui_kit::Text::Note("parts_picture"));
+            }
         }
-        None => {
-            crate::ui_kit::text(ui, crate::i18n::tr_label("no picture"), crate::ui_kit::Text::Note("parts_picture"));
+        if drawing {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(t.space_14));
+                crate::ui_kit::text(ui, crate::i18n::tr("parts.loading_part"), crate::ui_kit::Text::Note("parts_loading"));
+            });
         }
     });
     if let Some((_, row)) = f.sizes.get(k.size)
@@ -355,6 +474,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
             );
         });
         k.fit = None;
+        k.fit_job = None;
         return false;
     }
     let mut enter = false;
@@ -370,12 +490,31 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
             enter |= crate::ui_kit::field(ui, &mut k.offset);
         });
     });
-    // What the dimensions say about the fit, for the picks as they are now.
-    if let Ok(p) = insert_params(&lib, k, hole)
+    // What the dimensions say about the fit, for the picks as they are now: worked out off the
+    // window thread (finding the hole reads the whole model), the last answer shown meanwhile.
+    let circle = hole_circle(app, hole);
+    if let Ok(p) = insert_params_on(&lib, k, hole, circle)
         && k.fit.as_ref().is_none_or(|(asked, _)| *asked != p)
+        && k.fit_job.as_ref().is_none_or(|(asked, _)| *asked != p)
     {
-        let answer = app.session.scratch().execute("parts.fit", &p).map_err(|e| crate::dialogs::shown_error(&e.to_string()));
-        k.fit = Some((p, answer));
+        let mut scratch = app.session.scratch();
+        let ask = p.clone();
+        let job = Pending::start(Some(ui.ctx().clone()), "part fit", move || {
+            scratch.execute("parts.fit", &ask).map_err(|e| crate::dialogs::shown_error(&e.to_string()))
+        });
+        k.fit_job = Some((p, job));
+    }
+    if let Some((asked, job)) = &k.fit_job
+        && let Some(answer) = job.take()
+    {
+        k.fit = Some((asked.clone(), answer));
+        k.fit_job = None;
+    }
+    if k.fit_job.is_some() {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(t.space_14));
+            crate::ui_kit::text(ui, crate::i18n::tr("parts.finding_seat"), crate::ui_kit::Text::Note("parts_loading"));
+        });
     }
     match k.fit.as_ref().map(|(_, a)| a) {
         Some(Ok(v)) => {
@@ -470,7 +609,8 @@ pub fn commands(app: &SolveApp, k: &Pt, inputs: &[SelInput]) -> Result<Vec<(Stri
         Some(l) => l.clone(),
         None => app.session.scratch().execute("parts.library", &json!({})).map(|v| families(&v)).unwrap_or_default(),
     };
-    let p = insert_params(&lib, k, inputs.first().and_then(|i| i.items.first()))?;
+    let hole = inputs.first().and_then(|i| i.items.first());
+    let p = insert_params_on(&lib, k, hole, hole_circle(app, hole))?;
     // The toolbar's command when the engine has it (same parameters).
     let id = if solidcraft_engine::find_command("parts.fastener").is_some() { "parts.fastener" } else { "parts.insert" };
     Ok(vec![(id.into(), p)])
@@ -576,6 +716,73 @@ mod tests {
         assert_eq!(p["name"], "Front bearing");
         assert!(p.get("length").is_none());
         assert!(insert_params(&[], &k, None).is_err());
+    }
+
+    /// A plate 40 x 30 x 10 with a Ø6.4 through hole at (20, 15) on its top, and the Insert
+    /// Fastener dialog with the hole's top rim picked at `at`.
+    fn rim_dialog(at: Vec3) -> (SolveApp, crate::dialogs::Dialog) {
+        let mut app = SolveApp::new(Session::default(), Default::default());
+        app.session.execute("solid.box", &json!({"length": 40, "width": 30, "height": 10, "body_name": "Plate"})).unwrap();
+        app.session.execute("solid.hole", &json!({"position": [20, 15, 10], "diameter": 6.4})).unwrap();
+        let mut d = crate::dialogs::Dialog::for_command(&app, "parts.fastener").expect("Insert Fastener has a dialog");
+        let edge = crate::dialogs::edge_sel(&app.session, at).expect("the rim is an edge");
+        d.inputs[0].items = vec![edge];
+        (app, d)
+    }
+
+    /// A round edge picked as the hole puts the part on the hole's axis: the command carries the
+    /// edge's circle, and the seat's origin is the hole's centre, not the point picked on the rim.
+    #[test]
+    fn a_picked_rim_puts_the_part_on_the_hole_s_axis() {
+        let (app, d) = rim_dialog(Vec3::new(23.2, 15.0, 10.0));
+        let cmds = crate::dialogs::preview_commands(&app, &d).unwrap();
+        let (id, p) = cmds.first().unwrap();
+        assert_eq!(id, "parts.fastener");
+        let c = &p["circle"];
+        assert!((c["center"][0].as_f64().unwrap() - 20.0).abs() < 1e-6 && (c["radius"].as_f64().unwrap() - 3.2).abs() < 1e-6, "{p}");
+        let fit = app.session.scratch().execute("parts.fit", p).unwrap();
+        assert!((fit["origin"][0].as_f64().unwrap() - 20.0).abs() < 1e-3 && (fit["origin"][1].as_f64().unwrap() - 15.0).abs() < 1e-3, "{fit}");
+    }
+
+    /// The live preview shows the part where OK puts it: in its hole, not at the origin of its
+    /// own frame.
+    #[test]
+    fn the_preview_shows_the_part_in_its_hole() {
+        let (app, d) = rim_dialog(Vec3::new(20.0, 18.2, 10.0));
+        assert!(d.previews());
+        let cmds = crate::dialogs::preview_commands(&app, &d).unwrap();
+        let colors = crate::preview::Colors { body: [1; 4], added: [2; 4], new_body: [3; 4], removed: [4; 4], edge: [5; 4], ghost: false };
+        let built = crate::preview::compute(&app.session, &cmds, colors).expect("the part previews");
+        let b = built.bounds;
+        let mid = (b.min + b.max) * 0.5;
+        assert!((mid.x - 20.0).abs() < 0.05 && (mid.y - 15.0).abs() < 0.05, "{b:?}");
+        // The head stands on the plate's top; the shank goes down into the hole.
+        assert!(b.max.z > 10.5 && b.min.z < 9.0, "{b:?}");
+    }
+
+    /// The picture and the fit are worked out off the window thread: asking for them returns at
+    /// once, and the answer comes when it is ready.
+    #[test]
+    fn slow_work_is_done_off_the_window_thread() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let job = Pending::start(None, "test", move || {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            7
+        });
+        assert_eq!(job.take(), None, "still working: nothing yet, and the caller was not held");
+        tx.send(()).unwrap();
+        let t0 = std::time::Instant::now();
+        let got = loop {
+            if let Some(v) = job.take() {
+                break Some(v);
+            }
+            if t0.elapsed().as_secs() > 5 {
+                break None;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(got, Some(7));
+        assert_eq!(job.take(), None, "taken once");
     }
 
     /// Every dimension the library gives for a size is labelled in words, in each family.

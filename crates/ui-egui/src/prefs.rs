@@ -1334,6 +1334,10 @@ preference_settings! {
     sketch_conflict_colour: bool = true, PAGE_SKETCH => check_id("prefs.sketch_conflict_colour");
     /// Drive Joints shows the moved parts' old place as a ghost (its Show ghost box, #5905).
     drive_joints_ghost: bool = true, PAGE_DESIGN;
+    /// Moving a component (M, or Move/Copy in its menu) turns it about the middle of all its
+    /// bodies, its subcomponents' included, where they stand. Off: about the component's own
+    /// origin, as before.
+    occurrence_move_about_centre: bool = true, PAGE_DESIGN => check_id("prefs.occurrence_move_about_centre");
     /// Plugin ids turned off (Preferences › Plugins). An installed plugin whose id is absent is on.
     disabled_plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new(), PAGE_PLUGINS;
 }

@@ -28,6 +28,9 @@ pub(crate) fn occurrence_panel(app: &mut SolveApp, ui: &mut egui::Ui) {
             .or_else(|| app.session.doc.occurrences.iter().find(|o| o.id == m.occurrence).map(|o| o.transform));
     }
     let ctx = ui.ctx().clone();
+    if m.pivot.is_none() && app.preferences.occurrence_move_about_centre {
+        m.pivot = crate::browser::occurrence_centre(app, m.occurrence, &m.path);
+    }
     if m.pivot.is_none() {
         m.pivot = if m.path.is_empty() {
             occurrence_origin(app, m.occurrence)

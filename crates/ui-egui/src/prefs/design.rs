@@ -39,6 +39,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::scenario::publish_handle("prefs:selection_info", info.rect.center());
         let esc = setting::sketch_double_escape_finishes(app, ui);
         crate::scenario::publish_handle("prefs:sketch_double_escape_finishes", esc.rect.center());
+        let centre = setting::occurrence_move_about_centre(app, ui);
+        crate::scenario::publish_handle("prefs:occurrence_move_about_centre", centre.rect.center());
     });
     ui_kit::settings_section(ui, "orientation", app.tr("prefs.orientation"), |ui| {
         ui.horizontal_wrapped(|ui| {
