@@ -4574,7 +4574,9 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             dialog.restore_value_focus = true;
         }
         if resp.clicked() && !held && !reference_pick {
-            if app.tool.is_some() {
+            if app.tool.is_none() && crate::canvas_handles::click(app, &proj, p) {
+                // A calibration point picked on a canvas.
+            } else if app.tool.is_some() {
                 crate::tools::on_click(app, &proj, p, mods.shift);
             } else if app.dialog.as_ref().is_some_and(|d| d.wants_picks()) {
                 if let Some((hit, Some(sel))) = cand {
@@ -4943,6 +4945,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::inference::show(app, &painter, &proj);
     crate::drag_snap::show(app, &painter, &proj);
     crate::insert_handles::show(app, ui, &proj);
+    crate::canvas_handles::show(app, ui, &painter, &proj);
     crate::sketch_transform_ui::refresh(app);
     crate::sketch_transform_ui::show(app, ui, &proj);
     hover_highlight(app, &painter, &proj);

@@ -326,6 +326,16 @@ pub fn start_hook(app: &mut SolveApp, id: &str) -> bool {
         DEFERRED.with(|d| d.set(true));
         return true;
     }
+    if id == "canvas.to_sketch" {
+        // Canvas to Sketch's card, with its preview, for the canvas picked in the browser (or
+        // the last one).
+        let picked = app.tree.picked_canvases.first().copied();
+        if let Some(c) = picked.or_else(|| app.session.doc.canvases.last().map(|c| c.id)) {
+            app.tree.canvas_panel = Some(crate::browser::CanvasPanel::tracing(app, c));
+            return false;
+        }
+        return true;
+    }
     if id == "canvas.edit" {
         // The browser's canvas panel (one panel for canvases).
         if let Some(first) = app.session.doc.canvases.first().map(|c| c.id) {

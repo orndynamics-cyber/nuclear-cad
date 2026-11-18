@@ -23,6 +23,8 @@ pub enum Handle {
     Ring(usize),
     /// Centre ball: free drag in the view plane.
     Ball,
+    /// Scale arrows at the centre (planar triads that scale, such as a canvas's).
+    Scale,
 }
 
 /// What a drag has done so far.
@@ -34,6 +36,8 @@ pub enum Change {
         axis: usize,
         angle: f64,
     },
+    /// A factor about the centre: above 1 grows, below 1 shrinks.
+    Scale(f64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,13 +59,33 @@ pub struct Triad {
     /// The triad's X, Y and Z directions (orthonormal, right-handed): the world axes, or a
     /// local frame such as a picked face's normal (`dialogs_move::frame`).
     pub axes: [Vec3; 3],
+    /// Only what stays in the X/Y plane: the X and Y arrows, the XY square and the ring about Z
+    /// (things that lie on a plane, such as a canvas).
+    pub planar: bool,
+    /// Scale arrows at the centre.
+    pub scale: bool,
 }
 
 impl Triad {
     /// A triad along the world axes.
     pub const fn world(center: Vec3, translate: bool, rotate: bool) -> Self {
-        Self { center, translate, rotate, axes: DIRS }
+        Self { center, translate, rotate, axes: DIRS, planar: false, scale: false }
     }
+
+    /// A triad for something lying on a plane: X/Y arrows along `x` and `y`, the square
+    /// between them, the ring about their normal and, with `scale`, the scale arrows.
+    pub fn planar(center: Vec3, x: Vec3, y: Vec3, scale: bool) -> Self {
+        Self { center, translate: true, rotate: true, axes: [x, y, x.cross(y)], planar: true, scale }
+    }
+}
+
+/// Where the scale arrows run on the triad: from the centre between the -X and -Y arrows, as
+/// shares of the arrow length.
+const SCALE_FROM: f64 = 0.24;
+const SCALE_TO: f64 = 0.5;
+
+fn scale_dir(ax: &[Vec3; 3]) -> Vec3 {
+    (ax[0] + ax[1]) * (-std::f64::consts::FRAC_1_SQRT_2)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +125,7 @@ pub fn handle_point(name: &str, by: Vec3, turn: f64) -> Option<Vec3> {
     };
     let p = match name {
         "ball" => c,
+        "scale" => c + scale_dir(&ax) * ((SCALE_FROM + SCALE_TO) / 2.0 * l),
         "xy" => c + (ax[0] + ax[1]) * (0.35 * l),
         "yz" => c + (ax[1] + ax[2]) * (0.35 * l),
         "xz" => c + (ax[0] + ax[2]) * (0.35 * l),
@@ -181,19 +206,25 @@ struct Shapes {
     planes: Vec<(usize, Ring<Pos2>)>,
     rings: Vec<(usize, Vec<Pos2>)>,
     ball: Pos2,
+    /// The scale arrows: inner and outer tips.
+    scale: Option<(Pos2, Pos2)>,
 }
 
 fn shapes(proj: &Proj, t: &Triad, l: f64) -> Option<Shapes> {
     let c = t.center;
     let ball = proj.to_screen(c)?;
-    let mut s = Shapes { arrows: Vec::new(), planes: Vec::new(), rings: Vec::new(), ball };
+    let mut s = Shapes { arrows: Vec::new(), planes: Vec::new(), rings: Vec::new(), ball, scale: None };
+    let shown = |i: usize| !t.planar || i == 2;
     if t.translate {
         for (i, d) in t.axes.iter().enumerate() {
+            if t.planar && i == 2 {
+                continue;
+            }
             if let (Some(a), Some(b)) = (proj.to_screen(c + *d * (0.18 * l)), proj.to_screen(c + *d * l)) {
                 s.arrows.push((i, a, b));
             }
         }
-        for i in 0..3 {
+        for i in (0..3).filter(|i| shown(*i)) {
             let (e1, e2) = ring_basis(&t.axes, i);
             let q: Ring<Pos2> = [(0.25, 0.25), (0.45, 0.25), (0.45, 0.45), (0.25, 0.45)]
                 .iter()
@@ -205,7 +236,7 @@ fn shapes(proj: &Proj, t: &Triad, l: f64) -> Option<Shapes> {
         }
     }
     if t.rotate {
-        for i in 0..3 {
+        for i in (0..3).filter(|i| shown(*i)) {
             let (e1, e2) = ring_basis(&t.axes, i);
             let pts: Vec<Pos2> = (0..=64)
                 .map(|k| k as f64 / 64.0 * std::f64::consts::TAU)
@@ -216,12 +247,21 @@ fn shapes(proj: &Proj, t: &Triad, l: f64) -> Option<Shapes> {
             }
         }
     }
+    if t.scale {
+        let d = scale_dir(&t.axes);
+        s.scale = proj.to_screen(c + d * (SCALE_FROM * l)).zip(proj.to_screen(c + d * (SCALE_TO * l)));
+    }
     Some(s)
 }
 
 fn hit(s: &Shapes, p: Pos2) -> Option<Handle> {
     if s.ball.distance(p) < HIT_TOLERANCE {
         return Some(Handle::Ball);
+    }
+    if let Some((a, b)) = s.scale
+        && seg_dist(p, a, b) < 7.0
+    {
+        return Some(Handle::Scale);
     }
     if let Some((i, ..)) = s.arrows.iter().find(|(_, a, b)| seg_dist(p, *a, *b) < 6.0) {
         return Some(Handle::Axis(*i));
@@ -261,6 +301,7 @@ pub fn handles_region(proj: &Proj, t: &Triad) -> Option<egui::Rect> {
     let l = mm_per_px(proj, t.center)? * LEN_PX;
     let sh = shapes(proj, t, l)?;
     let mut pts = vec![sh.ball];
+    pts.extend(sh.scale.iter().flat_map(|(a, b)| [*a, *b]));
     for (_, a, b) in &sh.arrows {
         pts.push(*a);
         pts.push(*b);
@@ -292,7 +333,10 @@ pub fn show(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, id: egui::I
     LAST.with(|x| *x.borrow_mut() = Some((t.center, l, t.axes)));
     let sh = shapes(proj, t, l)?;
     // Handles by name for scenarios ("move_x", "move_rz", "move_ball"…).
-    for n in ["x", "y", "z", "xy", "yz", "xz", "rx", "ry", "rz", "ball"] {
+    for n in ["x", "y", "z", "xy", "yz", "xz", "rx", "ry", "rz", "ball", "scale"] {
+        if (n == "scale" && sh.scale.is_none()) || (t.planar && matches!(n, "z" | "yz" | "xz" | "rx" | "ry")) {
+            continue;
+        }
         if let Some(q) = handle_point(n, Vec3::ZERO, 60.0).and_then(|p| proj.to_screen(p)) {
             crate::scenario::publish_handle(&format!("move_{n}"), q);
         }
@@ -313,7 +357,16 @@ pub fn show(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, id: egui::I
     for (i, a, b) in &sh.arrows {
         arrow(painter, *a, *b, col(Handle::Axis(*i), *i), hot(Handle::Axis(*i)));
     }
-    let bc = if hot(Handle::Ball) { tk.accent } else { Color32::from_gray(235) };
+    let neutral = Color32::from_gray(235);
+    if let Some((a, b)) = sh.scale {
+        // Two heads: out grows, in shrinks.
+        let c = if hot(Handle::Scale) { tk.accent } else { neutral };
+        let mid = a + (b - a) * 0.5;
+        arrow(painter, mid, b, c, hot(Handle::Scale));
+        arrow(painter, mid, a, c, hot(Handle::Scale));
+        painter.rect_filled(Rect::from_center_size(mid, vec2(5.0, 5.0)), 1.0, c);
+    }
+    let bc = if hot(Handle::Ball) { tk.accent } else { neutral };
     painter.circle(sh.ball, 6.0, bc, Stroke::new(1.5, Color32::from_gray(60)));
     let p = pointer?;
     active?;
@@ -343,6 +396,7 @@ pub fn show(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, id: egui::I
             let mut s = State { handle: h, center: c, grab: c, t0: 0.0, last: 0.0, turned: 0.0 };
             match h {
                 Handle::Axis(i) => s.t0 = along(proj, from, c, ax[i])?,
+                Handle::Scale => s.t0 = along(proj, from, c, scale_dir(&ax))?.max(1e-9),
                 Handle::Ring(i) => {
                     let q = on_plane(proj, from, c, ax[i])? - c;
                     let (e1, e2) = ring_basis(&ax, i);
@@ -372,6 +426,12 @@ pub fn show(ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, id: egui::I
         p
     };
     let change = match st.handle {
+        Handle::Scale => {
+            let t = along(proj, p, st.center, scale_dir(&ax)).unwrap_or(st.t0);
+            let k = (t / st.t0).clamp(0.02, 50.0);
+            // Steps of 1 % unless free.
+            Change::Scale(if free { k } else { ((k * 100.0).round() / 100.0).max(0.01) })
+        }
         Handle::Axis(i) => {
             let v = along(proj, p, st.center, ax[i]).map(|v| v - st.t0).unwrap_or(0.0);
             Change::Translate(ax[i] * snap(v, step, free))
