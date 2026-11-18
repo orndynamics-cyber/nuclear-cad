@@ -187,6 +187,7 @@ mod tests {
         "library.inspect",
         "material.properties.validate",
         "mesh.convert",
+        "mesh.repair",
         "motion.study",
         "motion.trace",
         "occurrence.ground",

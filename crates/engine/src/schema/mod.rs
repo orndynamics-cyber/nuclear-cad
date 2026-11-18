@@ -58,6 +58,7 @@ pub mod component;
 pub mod edit;
 pub mod features;
 pub mod inspect;
+pub mod mesh;
 pub mod print_check;
 pub mod problems;
 pub mod render;

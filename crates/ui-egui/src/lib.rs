@@ -118,7 +118,9 @@ mod material_editor;
 mod measurement_ui_tests;
 #[cfg(test)]
 mod menu_tests;
+pub(crate) mod mesh_health;
 pub(crate) mod mesh_lod;
+pub(crate) mod mesh_wire;
 pub mod messages;
 pub(crate) mod motion;
 pub mod nuclear_tools;
