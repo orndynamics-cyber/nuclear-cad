@@ -354,7 +354,9 @@ fn trace_card(app: &mut SolveApp, ctx: &egui::Context, mut m: crate::browser::Ca
             let spots = ui_kit::Slider { format: |v| format!("{v:.2} %"), step: Some(0.01), ..Default::default() };
             ui_kit::row(ui, crate::i18n::tr("canvas.trace_spots"), |ui| ui_kit::slider(ui, &mut ch.spots, 0.0..=2.0, spots));
             ui_kit::row(ui, crate::i18n::tr("canvas.trace_detail"), |ui| ui_kit::dropdown(ui, "sc_canvas_trace_detail", &mut ch.detail, &details));
-            ui_kit::row(ui, crate::i18n::tr("canvas.trace_background"), |ui| ui_kit::dropdown(ui, "sc_canvas_trace_background", &mut ch.background, &backgrounds));
+            ui_kit::row(ui, crate::i18n::tr("canvas.trace_background"), |ui| {
+                ui_kit::dropdown(ui, "sc_canvas_trace_background", &mut ch.background, &backgrounds)
+            });
             let (text, tone) = match &found {
                 _ if running && found.is_none() => (crate::i18n::tr("canvas.trace_working").to_string(), ui_kit::StatusTone::Dim),
                 Some(Ok((o, h, l, method, s))) if o + h + l > 0 => (

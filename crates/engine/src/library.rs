@@ -362,12 +362,9 @@ fn write_like(path: &Path, doc: &Document, original: &[u8]) -> Result<(), String
     let thumbnail = solidcraft_io::read_design_thumbnail(original);
     let bytes = solidcraft_io::write_design_container_with_thumbnail(doc, solidcraft_io::DesignCompression::Fast, None, None, thumbnail.as_deref())
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let tmp = path.with_extension(format!("{}.nuclear-tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("sc")));
-    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })
+    // Flushed to disk before it replaces the file, as every save is: a crash or power cut while
+    // links are rewritten leaves each design whole, old or new, never empty.
+    solidcraft_io::write_atomic(path, &bytes, false).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A name for a copy of `name` in `dir` that is not taken: `Name copy`, `Name copy 2`, ...

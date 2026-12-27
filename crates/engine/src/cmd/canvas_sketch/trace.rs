@@ -383,7 +383,8 @@ pub fn trace(prep: &Prepared, o: &TraceOptions) -> Traced {
 pub fn auto_method(ink: &[f64], w: usize, h: usize) -> Method {
     let g = blur(ink, w, h, 1);
     let t = otsu(&g);
-    let on = |x: isize, y: isize| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && g.get(y as usize * w + x as usize).is_some_and(|v| *v > t);
+    let on =
+        |x: isize, y: isize| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && g.get(y as usize * w + x as usize).is_some_and(|v| *v > t);
     let (mut area, mut edge) = (0usize, 0usize);
     for y in 0..h as isize {
         for x in 0..w as isize {
@@ -569,7 +570,12 @@ fn outlines(g: &[f64], w: usize, h: usize, t: f64, o: &TraceOptions) -> Vec<Curv
     let straight = STRAIGHT_MIN * w.max(h) as f64;
     loops
         .iter()
-        .map(|l| Curve { start: l.points.first().copied().unwrap_or_default(), segs: closed_segments(l, straight), closed: true, hole: l.depth % 2 == 1 })
+        .map(|l| Curve {
+            start: l.points.first().copied().unwrap_or_default(),
+            segs: closed_segments(l, straight),
+            closed: true,
+            hole: l.depth % 2 == 1,
+        })
         .collect()
 }
 
@@ -921,9 +927,8 @@ fn centrelines(bin: &[bool], w: usize, h: usize, o: &TraceOptions) -> Vec<Curve>
     }
     thin(&mut b, pw, ph);
     let on = |i: isize| i >= 0 && b.get(i as usize).copied().unwrap_or(false);
-    let neighbours = |i: usize| -> Vec<usize> {
-        RING.iter().map(|d| i as isize + d.1 * pw as isize + d.0).filter(|j| on(*j)).map(|j| j as usize).collect()
-    };
+    let neighbours =
+        |i: usize| -> Vec<usize> { RING.iter().map(|d| i as isize + d.1 * pw as isize + d.0).filter(|j| on(*j)).map(|j| j as usize).collect() };
     let degree: Vec<u8> = (0..b.len()).map(|i| if b[i] { neighbours(i).len() as u8 } else { 0 }).collect();
     let is_node = |i: usize| b.get(i).copied().unwrap_or(false) && degree.get(i).is_some_and(|d| *d != 2);
     // Pixel centre in image coordinates (the padding removed).
@@ -1038,7 +1043,12 @@ fn centrelines(bin: &[bool], w: usize, h: usize, o: &TraceOptions) -> Vec<Curve>
             }
             let a = area(&simp);
             let lp = Loop { bbox: bounds(&simp), points: simp, dev, area: a, depth: 0 };
-            out.push(Curve { start: lp.points.first().copied().unwrap_or_default(), segs: closed_segments(&lp, straight), closed: true, hole: false });
+            out.push(Curve {
+                start: lp.points.first().copied().unwrap_or_default(),
+                segs: closed_segments(&lp, straight),
+                closed: true,
+                hole: false,
+            });
         } else {
             let keep = dp_open(&pts, TOLERANCE);
             let simp: Vec<Vec2> = keep.iter().filter_map(|i| pts.get(*i).copied()).collect();

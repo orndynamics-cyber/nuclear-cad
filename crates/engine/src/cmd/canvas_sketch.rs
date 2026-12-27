@@ -211,7 +211,8 @@ mod tests {
         for (x, y, px) in img.enumerate_pixels_mut() {
             let (xf, yf) = (x as f64, y as f64);
             let in_box = (40..=260).contains(&x) && (40..=160).contains(&y);
-            let edge = in_box && ((x as i64 - 40).abs() <= 1 || (x as i64 - 260).abs() <= 1 || (y as i64 - 40).abs() <= 1 || (y as i64 - 160).abs() <= 1);
+            let edge =
+                in_box && ((x as i64 - 40).abs() <= 1 || (x as i64 - 260).abs() <= 1 || (y as i64 - 40).abs() <= 1 || (y as i64 - 160).abs() <= 1);
             let diag = (60.0..=240.0).contains(&xf) && ((yf - 60.0) - (xf - 60.0) * (80.0 / 180.0)).abs() <= 1.5;
             if edge || diag {
                 *px = image::Rgba([20, 20, 20, 255]);
@@ -252,8 +253,8 @@ mod tests {
         let mut img = line_drawing();
         for (x, _, px) in img.enumerate_pixels_mut() {
             let f = 0.5 + 0.5 * x as f64 / 300.0;
-            for c in 0..3 {
-                px.0[c] = (px.0[c] as f64 * f) as u8;
+            for c in px.0.iter_mut().take(3) {
+                *c = (*c as f64 * f) as u8;
             }
         }
         let mut s = Session::default();

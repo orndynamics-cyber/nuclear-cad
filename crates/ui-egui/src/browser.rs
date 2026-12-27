@@ -2040,7 +2040,18 @@ impl CanvasPanel {
     pub fn new(app: &SolveApp, canvas: u64, calibrate: bool) -> Self {
         // Calibration starts with no points: they are clicked on the image.
         let d = app.session.doc.canvases.iter().find(|c| c.id == canvas).map_or(100.0, |c| c.width);
-        CanvasPanel { canvas, calibrate, trace: None, depth: app.session.undo.len(), a: None, b: None, distance: d, drag0: None, point_drag: None, focus: false }
+        CanvasPanel {
+            canvas,
+            calibrate,
+            trace: None,
+            depth: app.session.undo.len(),
+            a: None,
+            b: None,
+            distance: d,
+            drag0: None,
+            point_drag: None,
+            focus: false,
+        }
     }
 
     /// Canvas to Sketch's card for this canvas.

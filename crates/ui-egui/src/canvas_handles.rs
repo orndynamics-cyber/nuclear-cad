@@ -273,7 +273,12 @@ fn calibrate(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, pro
     if let Some((q, snapped)) = next {
         if let Some(s) = to_screen(q) {
             if snapped {
-                painter.rect_stroke(egui::Rect::from_center_size(s, egui::Vec2::splat(12.0)), 1.0, Stroke::new(1.5, tk.accent), egui::StrokeKind::Middle);
+                painter.rect_stroke(
+                    egui::Rect::from_center_size(s, egui::Vec2::splat(12.0)),
+                    1.0,
+                    Stroke::new(1.5, tk.accent),
+                    egui::StrokeKind::Middle,
+                );
             }
             painter.circle_stroke(s, POINT_PX, Stroke::new(1.5, tk.accent));
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);

@@ -188,13 +188,13 @@ pub fn frame(command: &str, p: f32, origin: Pos2, t: &Tokens) -> Vec<Shape> {
             block(&mut out, &ink, base, 70.0, 46.0);
             let top = top_face(base, 70.0, 46.0);
             let wall = 7.0 * (1.0 - p) + 5.0;
-            let open = p.max(0.05);
+            let opening = p.max(0.05);
             let c = pos2((top[0].x + top[2].x) / 2.0, (top[0].y + top[2].y) / 2.0);
             let inner: Vec<Pos2> = top
                 .iter()
                 .map(|q| {
                     let d = *q - c;
-                    c + d * open * (1.0 - wall / 40.0)
+                    c + d * opening * (1.0 - wall / 40.0)
                 })
                 .collect();
             out.push(Shape::closed_line(top.to_vec(), ink.accent));

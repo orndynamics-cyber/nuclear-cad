@@ -139,16 +139,18 @@ impl<T> std::fmt::Debug for Pending<T> {
 }
 
 impl<T: Send + 'static> Pending<T> {
-    /// Start `work`; `ctx` is asked to draw again when it is done.
-    pub fn start(ctx: Option<egui::Context>, name: &str, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
+    /// Start `work`; `ctx` is asked to draw again when it is done. `failed` is the answer when
+    /// `work` panics or no thread can be started, so a caller never waits for ever (a spinner
+    /// that never stops, and the same question never asked again).
+    pub fn start(ctx: Option<egui::Context>, name: &str, failed: T, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let out = slot.clone();
+            let fallback = std::sync::Arc::new(std::sync::Mutex::new(Some(failed)));
+            let (out, spare) = (slot.clone(), fallback.clone());
             let run = move || {
-                // A panic in the kernel is caught there; one here only loses this result.
-                let v = work();
-                if let Ok(mut o) = out.lock() {
+                let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok().or_else(|| spare.lock().ok().and_then(|mut f| f.take()));
+                if let (Some(v), Ok(mut o)) = (v, out.lock()) {
                     *o = Some(v);
                 }
                 if let Some(ctx) = ctx {
@@ -157,11 +159,14 @@ impl<T: Send + 'static> Pending<T> {
             };
             if let Err(e) = std::thread::Builder::new().name(name.to_string()).spawn(run) {
                 log::warn!("{name}: no thread ({e})");
+                if let (Some(v), Ok(mut o)) = (fallback.lock().ok().and_then(|mut f| f.take()), slot.lock()) {
+                    *o = Some(v);
+                }
             }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (ctx, name);
+            let _ = (ctx, name, failed);
             if let Ok(mut o) = slot.lock() {
                 *o = Some(work());
             }
@@ -406,7 +411,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
         && k.picture_job.as_ref().is_none_or(|(asked, _)| *asked != q)
     {
         let ask = q.clone();
-        k.picture_job = Some((q, Pending::start(Some(ui.ctx().clone()), "part picture", move || picture(&ask))));
+        k.picture_job = Some((q, Pending::start(Some(ui.ctx().clone()), "part picture", None, move || picture(&ask))));
     }
     if let Some((asked, job)) = &k.picture_job
         && let Some(img) = job.take()
@@ -499,7 +504,8 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut Pt, inputs: &[SelInpu
     {
         let mut scratch = app.session.scratch();
         let ask = p.clone();
-        let job = Pending::start(Some(ui.ctx().clone()), "part fit", move || {
+        let failed = Err(crate::i18n::tr("parts.fit_failed").to_string());
+        let job = Pending::start(Some(ui.ctx().clone()), "part fit", failed, move || {
             scratch.execute("parts.fit", &ask).map_err(|e| crate::dialogs::shown_error(&e.to_string()))
         });
         k.fit_job = Some((p, job));
@@ -765,7 +771,7 @@ mod tests {
     #[test]
     fn slow_work_is_done_off_the_window_thread() {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let job = Pending::start(None, "test", move || {
+        let job = Pending::start(None, "test", 0, move || {
             let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
             7
         });
@@ -783,6 +789,23 @@ mod tests {
         };
         assert_eq!(got, Some(7));
         assert_eq!(job.take(), None, "taken once");
+    }
+
+    /// Work that panics answers with the failure value instead of leaving the dialog waiting.
+    #[test]
+    fn work_that_panics_still_answers() {
+        let job: Pending<Result<u32, String>> = Pending::start(None, "test", Err("failed".into()), || panic!("kernel"));
+        let t0 = std::time::Instant::now();
+        let got = loop {
+            if let Some(v) = job.take() {
+                break Some(v);
+            }
+            if t0.elapsed().as_secs() > 5 {
+                break None;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(got, Some(Err("failed".to_string())));
     }
 
     /// Every dimension the library gives for a size is labelled in words, in each family.

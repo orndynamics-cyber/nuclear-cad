@@ -490,8 +490,7 @@ fn modeled_shank(s: &mut Session, sc: &Screw, at: Vec3) -> Result<()> {
         return Err(bad("parts.insert", "the screw is too short for a modeled thread"));
     }
     run(s, "solid.split_body", json!({"body": screw, "plane": {"origin": [0, 0, top], "normal": [0, 0, 1]}}))?;
-    let pieces: Vec<(String, f64)> =
-        s.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds().min.z)).collect();
+    let pieces: Vec<(String, f64)> = s.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds().min.z)).collect();
     let (Some(lower), Some(upper)) = (
         pieces.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0.clone()),
         pieces.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0.clone()),
@@ -1336,7 +1335,10 @@ mod tests {
             let f = run(&mut s, "parts.fit", p);
             assert_eq!(f["seat"], "plain", "{at} {f}");
             let o = &f["origin"];
-            assert!(near(o[0].as_f64().unwrap_or(0.0), 20.0) && near(o[1].as_f64().unwrap_or(0.0), 15.0) && near(o[2].as_f64().unwrap_or(0.0), 10.0), "{at} {f}");
+            assert!(
+                near(o[0].as_f64().unwrap_or(0.0), 20.0) && near(o[1].as_f64().unwrap_or(0.0), 15.0) && near(o[2].as_f64().unwrap_or(0.0), 10.0),
+                "{at} {f}"
+            );
         }
     }
 
