@@ -1,0 +1,980 @@
+{
+  "_sketch": [
+    "Escolha uma ferramenta na aba ESBOÇO e clique na vista. Concluir esboço mantém o trabalho; Cancelar esboço descarta o que mudou desde que você o abriu.",
+    "Desenhe aproximado, depois adicione restrições e por fim cotas. Preto quer dizer totalmente definido; perfil fechado e esboço totalmente definido não são a mesma coisa.",
+    "O problema mais comum são perfis que parecem fechados mas não estão: uma folga mínima, duas linhas uma sobre a outra ou uma ponta perto de um ponto sem tocá-lo. Só áreas sombreadas estão fechadas. Arestas projetadas podem dividir um contorno; deixe-as como construção se forem só referência.",
+    "Um esboço é plano. Use Projetar ou Incluir geometria 3D para trazer arestas do modelo, e uma ferramenta de esboço 3D só onde a curva precisar sair do plano."
+  ],
+  "appearance.assign": [
+    "Escolha corpos, faces ou componentes, escolha uma aparência e clique em OK.",
+    "A aparência de uma face vale mais que a do corpo, então dá para colorir uma face sem repintar a peça.",
+    "Aparência não muda a massa. Para o peso, use Material físico.",
+    "A aparência serve para a vista e para renderizações; não vai para arquivos STL."
+  ],
+  "assembly.bom": [
+    "Abre a lista das peças do projeto, com quantidades, materiais e massa.",
+    "Dê bons nomes aos componentes: a lista usa esses nomes como nomes das peças.",
+    "Peça sem material não tem massa real. Atribua um Material físico antes.",
+    "Corpos que não estão num componente aparecem com o componente que os contém."
+  ],
+  "canvas.decal": [
+    "Escolha uma face plana; a imagem fica centrada onde você clicou. Ajuste largura, ângulo e opacidade.",
+    "Use decalque para etiquetas e logotipos que devem aparecer na peça.",
+    "Escolha uma face plana: faces curvas não são aceitas para decalques.",
+    "Um decalque é uma imagem na face: não cria geometria e não vai para malhas exportadas."
+  ],
+  "canvas.edit": [
+    "Arraste as setas para mover, o anel para girar e as setas dos cantos para mudar a escala da imagem.",
+    "Use Calibrar: clique em dois pontos da imagem cuja distância real você conhece e digite essa distância.",
+    "Calibre antes de traçar ou desenhar por cima, senão o modelo fica no tamanho errado.",
+    "O traçado encontra contornos pelo contraste. Fotos com sombras traçam pior; baixe a sensibilidade ou corrija a iluminação."
+  ],
+  "canvas.insert": [
+    "Escolha um PNG ou JPEG e clique num plano ou numa face plana para posicioná-lo.",
+    "Baixe a opacidade para as linhas do esboço continuarem fáceis de ver sobre a imagem.",
+    "Foto tirada de lado sai distorcida. Para medidas reais use uma foto de frente ou um desenho.",
+    "A tela de referência é só uma imagem: não corta nem une nada."
+  ],
+  "component.capture_position": [
+    "Guarda as posições para onde você arrastou os componentes, como um passo do histórico.",
+    "Capture depois de arrumar uma montagem à mão, para que um recálculo não devolva as peças ao lugar antigo.",
+    "As juntas continuam valendo: um componente com junta volta para onde a junta permite.",
+    "Reverter posição descarta movimentos ainda não capturados."
+  ],
+  "component.create": [
+    "Digite um nome e clique em OK. O novo componente vira o ativo.",
+    "Faça um componente por peça real: juntas, lista de peças e exportações funcionam por componente.",
+    "Corpos novos vão para o componente ativo. Confira qual está ativo antes de modelar.",
+    "O primeiro componente do projeto fica fixo; os outros ficam livres até receberem juntas."
+  ],
+  "component.insert_design": [
+    "Escolha um arquivo de projeto; ele entra como componente vinculado que você pode posicionar e ligar com juntas.",
+    "Edite o projeto original para mudar todas as cópias que o usam.",
+    "Mover ou renomear o arquivo original quebra o vínculo. Mantenha projetos vinculados na pasta do projeto.",
+    "Um componente vinculado é somente leitura aqui; edite no local ou abra o projeto dele."
+  ],
+  "component.revert_position": [
+    "Devolve os componentes arrastados para onde o projeto os capturou pela última vez.",
+    "Use depois de testar posições à mão, para voltar ao arranjo salvo.",
+    "Movimentos que você queria manter precisam ser capturados antes, ou se perdem.",
+    "Só mexe em movimentos pendentes; juntas e capturas anteriores ficam como estão."
+  ],
+  "config.configure": [
+    "Abre a tabela de configurações: cada linha é uma variante com seus valores de parâmetros e recursos suprimidos.",
+    "Controle os tamanhos com parâmetros nomeados primeiro; assim cada linha só troca esses valores.",
+    "Suprimir um recurso de que outros dependem faz esses falharem também. Confira o Histórico depois de trocar.",
+    "Toda linha reconstrói o mesmo histórico. Variantes com passos de modelagem diferentes ficam melhores como projetos separados."
+  ],
+  "config.table": [
+    "Mostra a tabela de configurações com a linha ativa.",
+    "Escolha uma linha para mudar o projeto inteiro para aquela variante.",
+    "Se o projeto não bate mais com a linha ativa, a tabela avisa: aplique a linha de novo ou atualize-a.",
+    "As colunas são apenas parâmetros e recursos suprimidos."
+  ],
+  "construct.axis.*": [
+    "Escolha por onde o eixo passa: uma face redonda, uma aresta, dois pontos ou dois planos, depois OK.",
+    "Dê um nome ao eixo. Revolução, Padrão circular e juntas podem usá-lo, e o acompanham quando ele muda.",
+    "Clique na geometria de verdade, não perto dela: um clique fora pega a face de trás ou nada.",
+    "Um eixo é geometria de referência: não é exportado e não tem volume."
+  ],
+  "construct.plane.*": [
+    "Escolha as referências que o plano precisa; a prévia mostra onde ele fica. Clique em OK.",
+    "Desenhe em planos de construção em vez de faces que podem mudar, para que edições depois não movam o esboço.",
+    "Planos que seguem faces editadas se movem com elas. Confira os esboços neles depois de mudanças grandes.",
+    "O plano é infinito no modelo, mas aparece pequeno. É só geometria de referência."
+  ],
+  "construct.plane.at_angle": [
+    "Escolha um plano ou face plana, depois o eixo ou aresta reta em torno do qual ele gira, e digite o ângulo.",
+    "Use para recursos inclinados: desenhe a inclinação no novo plano em vez de calcular coordenadas.",
+    "Escolha um eixo que esteja no plano base, senão o resultado gira em torno de uma linha inesperada.",
+    "O ângulo é medido a partir do plano base em torno do eixo; um ângulo negativo gira para o outro lado."
+  ],
+  "construct.plane.midplane": [
+    "Escolha dois planos ou faces planas; o plano fica no meio entre eles.",
+    "Espelhar e extrusões simétricas funcionam bem a partir do plano médio das duas faces laterais da peça.",
+    "Se as faces se encontram num ângulo, o plano divide esse ângulo ao meio.",
+    "Ele segue as faces, então se move quando a largura da peça muda."
+  ],
+  "construct.plane.offset": [
+    "Escolha um plano ou face plana e digite a distância, ou escolha um ponto por onde o plano deve passar.",
+    "Use expressões ou parâmetros na distância para o plano acompanhar mudanças no projeto.",
+    "Uma distância negativa vai para o outro lado. Confira a prévia antes do OK.",
+    "O novo plano fica sempre paralelo à base."
+  ],
+  "construct.point.*": [
+    "Escolha as referências que o ponto precisa, depois OK.",
+    "Pontos são bons pontos de partida para furos, juntas e medições.",
+    "Quando duas arestas não se encontram, Ponto por duas arestas usa onde elas ficam mais próximas.",
+    "Um ponto de construção é só geometria de referência."
+  ],
+  "contact.*": [
+    "Escolha quais componentes se tocam enquanto você arrasta ou roda um movimento.",
+    "Coloque no conjunto de contato só as peças que se tocam de verdade: menos peças movem mais rápido.",
+    "Contato em peças detalhadas ou em malha pode deixar o arraste lento.",
+    "O contato impede que peças atravessem umas às outras; não simula atrito nem forças."
+  ],
+  "explode.create": [
+    "Escolha componentes e arraste ou digite quanto cada um se move; cada passo fica salvo na vista explodida.",
+    "Exploda de fora para dentro, uma direção por passo, para a vista ficar como um manual de montagem.",
+    "A vista explodida não move a montagem real; volte para ver as peças no lugar.",
+    "Os passos são movimentos retos e giros; não há caminhos curvos."
+  ],
+  "face.delete": [
+    "Escolha as faces a remover e clique em OK; as faces vizinhas fecham o buraco.",
+    "Bom para tirar uma concordância, um furo ou um ressalto de uma peça importada sem histórico.",
+    "Se as vizinhas não conseguem se encontrar, a exclusão é recusada. Desligue a cura para deixar o buraco como superfície.",
+    "A cura estende as faces vizinhas: funciona melhor em planos e formas simples."
+  ],
+  "file.insert_mesh": [
+    "Escolha um arquivo STL, 3MF, OBJ, PLY ou glTF. Ele entra como corpo de malha num novo componente.",
+    "Confira o tamanho logo depois de inserir: STL não tem unidades, então uma peça em polegadas parece 25 vezes menor.",
+    "Malha com buracos não pode ser convertida. Aceite a oferta de reparo ou use Reparar malha antes.",
+    "Uma malha é feita de triângulos: Concordância, Casca e outras ferramentas de sólido precisam de Converter malha antes."
+  ],
+  "file.insert_step": [
+    "Escolha um arquivo STEP, IGES, FreeCAD ou Rhino. Os corpos entram como um novo componente.",
+    "Se a peça chegar deitada de lado, insira de novo com Y para cima.",
+    "Peça importada não tem histórico. Altere com Empurrar/Puxar, Deslocar face, Excluir face e Mover face.",
+    "Uma montagem entra como componentes aninhados presos num grupo rígido até você destravá-lo."
+  ],
+  "file.save_mesh": [
+    "Escolha os corpos, o formato (STL ou 3MF) e a qualidade, depois salve.",
+    "Prefira 3MF: guarda unidades e cores. STL guarda só triângulos.",
+    "Qualidade baixa deixa furos redondos facetados. Use qualidade alta para peças que serão impressas.",
+    "A malha é uma cópia: mudanças posteriores no projeto não entram no arquivo salvo."
+  ],
+  "file.send_to_slicer": [
+    "Escolha um fatiador da lista; o Nuclear salva os corpos como malha e os abre lá.",
+    "Selecione só os corpos que quer imprimir antes de enviar.",
+    "Se o fatiador não for encontrado, adicione o programa em Personalizado.",
+    "O fatiador recebe uma cópia em malha, não o projeto editável."
+  ],
+  "frame.member": [
+    "Escolha o esboço da estrutura; cada linha reta vira um perfil. Escolha o perfil e o tamanho, depois OK.",
+    "Desenhe a estrutura como linhas de centro; troque o perfil depois sem redesenhar.",
+    "Linhas de construção e projetadas são ignoradas. Os perfis se sobrepõem nos cantos até você aparar ou combinar.",
+    "Um perfil reto por linha, do início ao fim dela; curvas não viram perfis."
+  ],
+  "inspect.accessibility": [
+    "Colore as faces que uma ferramenta alcança vindo de uma direção.",
+    "Ajuste a direção para como a peça fica presa na máquina.",
+    "Faces em vermelho são rebaixos: precisam de outra fixação ou outra ferramenta.",
+    "É só uma análise e não muda o modelo. Clique na ferramenta de novo para desligar."
+  ],
+  "inspect.center_of_mass": [
+    "Mostra o centro de massa de todos os corpos; clique num corpo para ver o dele.",
+    "Atribua Material físico aos corpos para que materiais diferentes coloquem o centro no lugar certo.",
+    "Corpos abertos ou quebrados não têm volume e ficam fora do resultado.",
+    "Supõe densidade uniforme em cada corpo."
+  ],
+  "inspect.colored_components": [
+    "Dá a cada componente uma cor temporária própria.",
+    "Ligue para ver quais corpos pertencem a qual peça numa montagem cheia.",
+    "As cores não são salvas como aparências; desligue para ver as aparências reais.",
+    "Muda só a vista."
+  ],
+  "inspect.continuity": [
+    "Colore as arestas conforme suas faces se unem de forma suave; clique numa aresta para ver os números.",
+    "Confira G1 ou G2 em superfícies que precisam parecer lisas antes de pôr concordâncias ao lado.",
+    "Um pequeno salto de continuidade ainda aparece numa renderização brilhante. Use também a Análise zebra.",
+    "Clique no botão de novo para tirar as cores."
+  ],
+  "inspect.curvature_comb": [
+    "Clique em curvas do esboço ou arestas do modelo para desenhar o pente de curvatura.",
+    "Um pente suave, sem saltos, indica uma curva lisa e bonita.",
+    "Se o pente estiver longo ou curto demais, mude a escala em vez de ler errado.",
+    "É só uma visão da curva; nada é alterado."
+  ],
+  "inspect.curvature_map": [
+    "Colore as faces pelo quanto elas curvam: vermelho é o raio que você definiu.",
+    "Defina o raio vermelho como sua menor ferramenta ou concordância para achar pontos apertados demais.",
+    "Triângulos pequenos em corpos de malha dão cores ruidosas; use em faces sólidas.",
+    "Só visualização. Clique na ferramenta de novo para desligar."
+  ],
+  "inspect.draft": [
+    "Colore as faces pelo ângulo de saída em relação à direção de extração.",
+    "Ajuste a direção de saída do molde e o ângulo mínimo de que você precisa.",
+    "Faces perto de 0 grau vão prender no molde. Aplique Ângulo de saída nelas.",
+    "Só visualização. Clique na ferramenta de novo para desligar."
+  ],
+  "inspect.environment_map": [
+    "Mostra os corpos com um ambiente refletivo para julgar se estão lisos.",
+    "Gire o modelo devagar: quebras nos reflexos mostram onde as superfícies não se unem bem.",
+    "Use junto com a Análise zebra; uma só pode deixar passar pequenos problemas.",
+    "Só visualização. Clique na ferramenta de novo para desligar."
+  ],
+  "inspect.interference": [
+    "Escolha os componentes ou corpos a verificar; as sobreposições são listadas e mostradas em vermelho.",
+    "Rode antes de exportar uma montagem para fabricação.",
+    "Peças que só se encostam não são interferência; peças que se sobrepõem, mesmo pouco, são.",
+    "Verifica só as posições atuais, não todas as posições durante o movimento."
+  ],
+  "inspect.isocurve": [
+    "Clique em faces para desenhar suas curvas isoparamétricas.",
+    "Espaçamento irregular mostra onde a superfície está esticada ou amontoada.",
+    "Use mais curvas em faces grandes para ver pequenas mudanças.",
+    "Só visualização; nada muda no modelo."
+  ],
+  "inspect.measure": [
+    "Clique em um ou dois itens: arestas, faces, pontos ou corpos. O painel mostra tamanhos, distâncias e ângulos.",
+    "Com dois itens você vê a distância mínima, a máxima, entre centros, e o ângulo.",
+    "Confira as unidades no painel. Um corpo que não está fechado não tem volume nem massa.",
+    "Medir lê o modelo como está agora; não cria uma cota que acompanha mudanças."
+  ],
+  "inspect.minimum_radius": [
+    "Clique em curvas do esboço, arestas ou faces para achar a curva mais fechada.",
+    "Compare com o raio da concordância ou o tamanho da ferramenta: menor que isso não constrói ou não dá para usinar.",
+    "Um canto vivo não tem raio e é informado assim.",
+    "Informa o menor raio encontrado e onde; nada muda."
+  ],
+  "inspect.section": [
+    "Escolha um plano ou face plana; a vista é cortada ali. Arraste ou digite o deslocamento.",
+    "Ligue a hachura para ver bem as faces cortadas, e inverta para olhar do outro lado.",
+    "A seção só corta a vista. Use Dividir corpo se quiser mesmo duas peças.",
+    "Mostra um plano de corte por vez."
+  ],
+  "inspect.zebra": [
+    "Mostra listras nos corpos para verificar se as faces se unem de forma suave.",
+    "Listras que continuam sem dobra indicam união suave (G1 ou melhor).",
+    "Um salto nas listras marca uma união viva ou mal ajustada.",
+    "Só visualização. Clique na ferramenta de novo para desligar."
+  ],
+  "joint.*": [
+    "Escolha as duas juntas ou peças que o acoplamento liga, defina a relação, depois OK.",
+    "Teste logo com Acionar juntas para ver se o movimento vai para o lado certo.",
+    "Se o movimento sair ao contrário, use uma relação negativa ou troque a ordem.",
+    "Acoplamentos ligam só o movimento: não modelam dentes, forças nem deslizamento."
+  ],
+  "joint.as_built": [
+    "Escolha dois componentes que já estão onde devem ficar, escolha o tipo de movimento, depois OK.",
+    "Use para peças posicionadas com Mover ou Alinhar: nada pula, a junta mantém a posição.",
+    "Escolha bem o tipo: rígida trava, rotativa gira, deslizante desliza.",
+    "A junta como construída precisa das peças em componentes separados."
+  ],
+  "joint.create": [
+    "Clique num ponto de encaixe do componente que se move, depois num ponto da peça onde ele prende; escolha o tipo e OK.",
+    "O primeiro componente escolhido é o que se move. Escolha a peça livre primeiro e a fixa depois.",
+    "As duas escolhas precisam estar em componentes diferentes. Se a peça cair invertida, use o controle de inverter; aproxime a peça do lugar antes.",
+    "Limites, deslocamentos e ângulos ficam na janela; o movimento é só cinemático, sem forças."
+  ],
+  "joint.drive": [
+    "Escolha uma junta e arraste o controle ou digite um valor para movê-la.",
+    "Leve a junta até os limites para conferir que nada colide nas pontas.",
+    "Se nada se mexe, o componente pode estar fixo ou preso por outra junta.",
+    "Acionar é uma verificação; não salva uma nova posição."
+  ],
+  "joint.motion_link": [
+    "Escolha duas juntas e digite a relação entre elas.",
+    "Exemplo: 5 mm por 360 graus liga um parafuso que gira à sua porca.",
+    "As unidades são as da segunda junta por unidade da primeira: milímetros por grau quando um giro move um deslizamento.",
+    "Liga só os valores das juntas, sem forças."
+  ],
+  "joint.origin": [
+    "Coloque uma origem de junta num componente, onde uma junta vai prender depois.",
+    "Use quando o ponto de fixação não é um vértice nem o centro de um círculo em que dê para encaixar.",
+    "Coloque no componente a que ela pertence, senão ela se move com a peça errada.",
+    "É só um ponto de referência; não move nada sozinha."
+  ],
+  "joint.rigid_group": [
+    "Escolha componentes que devem se mover juntos como um só.",
+    "Mais rápido e mais claro que várias juntas rígidas entre as mesmas peças.",
+    "Peças num grupo rígido não se movem entre si, mesmo com juntas para outras peças.",
+    "Destrave o grupo para mover as peças separadamente de novo."
+  ],
+  "material.assign": [
+    "Escolha corpos e um material, como aço, alumínio ou ABS, depois OK.",
+    "Atribua materiais antes de conferir massa, lista de peças ou tensões.",
+    "Escolher um material também define a aparência. Use Aparência depois se precisar de outra cor.",
+    "A massa só está certa para corpos sólidos fechados."
+  ],
+  "mesh.convert": [
+    "Escolha um corpo de malha e a tolerância; ele é reconstruído com faces que as ferramentas de sólido usam.",
+    "Repare a malha antes se ela tiver buracos; Converter malha precisa de uma malha fechada.",
+    "Repare e reduza a malha antes: alguns milhares de triângulos bastam para a maioria das peças. Malhas muito densas convertem devagar em milhares de faces.",
+    "O resultado tem faces planas vindas dos triângulos: furos continuam facetados, não círculos de verdade."
+  ],
+  "mesh.repair": [
+    "Escolha um corpo de malha; Reparar malha solda rachaduras, remove triângulos ruins, vira todos para o mesmo lado e fecha buracos.",
+    "Ligue Mostrar os triângulos das malhas nas Configurações para ver onde estão os problemas.",
+    "Áreas grandes faltando são preenchidas planas. Confira o resultado antes de converter.",
+    "O reparo arruma os triângulos; não traz de volta detalhes que o arquivo não tem."
+  ],
+  "motion.study": [
+    "Adicione juntas e valores-chave numa linha do tempo e reproduza o movimento.",
+    "Comece com uma junta, reproduza, depois adicione a próxima.",
+    "Se peças se atravessam, adicione um conjunto de contato ou confira os limites das juntas.",
+    "O movimento é cinemático: sem gravidade, massa ou forças."
+  ],
+  "motion.trace": [
+    "Escolha um ponto numa peça que se move; o caminho dele é desenhado enquanto o movimento roda.",
+    "Use o caminho traçado para conferir folgas ou desenhar um rasgo que o acompanhe.",
+    "Escolha na peça que se move, não na fixa, senão o traço vira um ponto só.",
+    "O traço é uma curva de referência; não muda as peças."
+  ],
+  "parameters.change": [
+    "Adicione valores com nome, como parede = 2 mm, e use os nomes em qualquer campo de cota.",
+    "Digite expressões com unidades, como parede * 2 + 1 mm. Todo recurso que usa o nome acompanha quando ele muda.",
+    "Mude um valor e veja o resultado enquanto modela, não só no final. Editar tamanhos do começo pode levar concordâncias para outras arestas; confira depois de edições grandes.",
+    "Os nomes começam com letra e não podem se repetir."
+  ],
+  "parts.fastener": [
+    "Clique na aresta redonda de um furo; o fixador fica centrado no eixo. Escolha a família e o tamanho, depois OK.",
+    "Clique em Verificar encaixe do fixador: ele avisa se a cabeça é larga demais, o furo pequeno demais ou se falta escareado.",
+    "Rosca modelada é pesada: um parafuso pode levar de segundos a mais de um minuto. Use Padrão ou Leve em montagens.",
+    "Sem furo escolhido, o parafuso fica no ponto clicado e nada confere o encaixe."
+  ],
+  "plastic.*": [
+    "Escolha onde o recurso vai, defina os tamanhos, depois OK.",
+    "Defina antes as regras de plástico, para espessura de parede e ângulo de saída virem de um lugar só.",
+    "Mantenha as paredes uniformes: pontos grossos causam rechupes e empenamento em peças injetadas.",
+    "Recursos de plástico ajudam na geometria; não simulam a injeção."
+  ],
+  "pointcloud.insert": [
+    "Escolha um arquivo PLY, XYZ ou PTS e defina as unidades.",
+    "Ligue Centralizar para trazer para perto da origem um escaneamento que está longe dela.",
+    "Escaneamentos enormes são reduzidos ao limite de pontos; aumente só se precisar do detalhe, porque mais pontos deixam tudo mais lento.",
+    "Uma nuvem de pontos é referência: nunca vira corpo e não pode ser cortada nem unida."
+  ],
+  "render.*": [
+    "Ajuste cena, luzes e câmera, depois inicie a renderização.",
+    "Faça primeiro uma renderização rápida em baixa qualidade, depois a final em qualidade total.",
+    "Imagens grandes e muitas amostras demoram; a janela continua usável enquanto renderiza.",
+    "A renderização não muda o projeto."
+  ],
+  "sheet.*": [
+    "Escolha as arestas ou faces da chapa que a ferramenta precisa, defina os tamanhos, depois OK.",
+    "Defina antes as regras de chapa metálica: espessura, raio de dobra e alívio vêm delas.",
+    "Uma dobra apertada demais para a espessura trinca no metal real. Mantenha o raio de dobra pelo menos igual à espessura.",
+    "Ferramentas de chapa trabalham em corpos de chapa. Use Converter em chapa metálica num sólido comum antes."
+  ],
+  "sheet.convert": [
+    "Escolha uma placa de espessura uniforme e a face grande que fica fixa; ela vira um corpo de chapa metálica.",
+    "Aplique Casca numa caixa antes para ter paredes uniformes, depois converta.",
+    "Paredes de espessuras diferentes não podem ser convertidas.",
+    "Os cantos precisam poder virar dobras; cantos vivos fechados são abertos com a folga da regra."
+  ],
+  "sheet.flange": [
+    "Escolha arestas da chapa e defina altura e ângulo do flange, depois OK.",
+    "Escolha várias arestas de uma vez; os cantos entre elas recebem alívio automaticamente.",
+    "Flanges que colidiriam entre si são recusados. Encurte-os ou mude o ângulo.",
+    "A dobra usa a regra da chapa para raio e alívio."
+  ],
+  "sheet.flat_pattern": [
+    "Cria a planificação do corpo de chapa, pronta para corte.",
+    "Exporte a planificação como desenho ou DXF para o corte a laser.",
+    "Confira as linhas de dobra e o desconto de dobra com os números do seu fornecedor (fator K).",
+    "Só corpos que desdobram de forma limpa têm planificação."
+  ],
+  "sheet.unfold": [
+    "Desdobra todas as dobras do último corpo de chapa para você trabalhar com ele plano.",
+    "Adicione furos e cortes que precisam atravessar dobras enquanto ele está desdobrado, depois Redobrar.",
+    "Lembre de Redobrar: recursos depois do desdobramento são feitos na chapa plana.",
+    "Todas as dobras desdobram juntas."
+  ],
+  "sketch.arc.*": [
+    "Clique nos pontos que o arco precisa, na ordem que a barra de status mostra.",
+    "Digite o raio ou a abertura nos campos enquanto desenha, em vez de ajustar depois.",
+    "Garanta que as pontas do arco encaixem nas linhas, senão o perfil fica aberto.",
+    "Arcos ficam no plano do esboço, exceto o Arco 3D."
+  ],
+  "sketch.arc.tangent": [
+    "Clique na ponta de uma linha ou arco, depois na ponta do novo arco.",
+    "Use para arredondar um caminho de forma suave sem uma concordância separada.",
+    "Comece exatamente numa ponta, senão o arco não fica tangente.",
+    "A restrição de tangência é adicionada para você; dá para apagá-la depois."
+  ],
+  "sketch.auto_constrain": [
+    "Encontra as restrições que o esboço quase tem e depois adiciona cotas até ele ficar totalmente definido.",
+    "Desenhe perto do tamanho primeiro; quanto mais perto, melhores os palpites.",
+    "Confira as cotas escolhidas: podem não ser as que você quer editar depois.",
+    "O que estiver além da tolerância de horizontal, paralelo ou encostado não é detectado."
+  ],
+  "sketch.blend_curve": [
+    "Clique perto das pontas de duas curvas; uma curva suave as une.",
+    "Use para unir duas partes suavemente onde um arco só não basta.",
+    "Clique perto das pontas que quer unir; a ponta mais próxima é usada.",
+    "A união é um spline: é suave, mas não é um arco exato."
+  ],
+  "sketch.break": [
+    "Clique numa curva onde ela deve se dividir em duas.",
+    "Divida uma curva antes de dar a cada parte sua própria restrição ou tipo de linha.",
+    "Clique exatamente sobre a curva; um clique fora não pega nada.",
+    "Dividir não apaga nada; as duas partes continuam se tocando."
+  ],
+  "sketch.cancel": [
+    "Sai do esboço e desfaz tudo que mudou desde que você o abriu.",
+    "Use quando uma edição deu errado e você quer o esboço como estava.",
+    "Tudo que foi desenhado desde a abertura se perde; Desfazer traz de volta uma vez.",
+    "Se o histórico não leva mais até aquele ponto, use Desfazer."
+  ],
+  "sketch.centerline": [
+    "Clique em linhas para transformá-las em linhas de centro.",
+    "Use uma linha de centro como eixo de Revolução ou como linha de espelho.",
+    "Linhas de centro nunca fazem parte de um perfil; não as use em contornos.",
+    "Muda só o tipo de linha; a linha fica onde está."
+  ],
+  "sketch.chamfer.*": [
+    "Clique em duas linhas que se encontram num canto e digite o tamanho do chanfro.",
+    "Chanfre cantos do esboço quando o chanfro precisa fazer parte do perfil.",
+    "As linhas precisam se encontrar ou quase; linhas paralelas não podem ser chanfradas.",
+    "Para arestas de um sólido, use Chanfro na aba MODELO."
+  ],
+  "sketch.circle.*": [
+    "Clique nos pontos que o círculo precisa e digite o diâmetro no campo.",
+    "Encaixe o centro na origem ou num ponto para já dar posição a ele.",
+    "Círculos que cruzam outras curvas se dividem em vários perfis: escolha o certo ao extrudar.",
+    "Círculos ficam no plano do esboço."
+  ],
+  "sketch.circle.three_tangent": [
+    "Clique em três curvas; o círculo toca as três.",
+    "Bom para achar um círculo que cabe num triângulo de linhas.",
+    "Alguns conjuntos de curvas têm várias respostas; clique perto de onde quer o círculo.",
+    "Precisa de três curvas que um único círculo consiga tocar."
+  ],
+  "sketch.circle.two_tangent": [
+    "Clique em duas curvas e digite o raio. O círculo fica entre os seus dois cliques.",
+    "Use para um arredondamento entre duas linhas que deve continuar tangente.",
+    "Se o raio é pequeno demais para alcançar as duas curvas, não há círculo.",
+    "As restrições de tangência são adicionadas para você."
+  ],
+  "sketch.conic": [
+    "Clique no início, no fim e depois no vértice; digite Rho para dar a forma.",
+    "Rho 0,5 é uma parábola; menor fica mais plano, maior fica mais cheio.",
+    "Rho precisa ficar entre 0 e 1.",
+    "A cônica é uma curva suave só; use para ombros e transições macias."
+  ],
+  "sketch.constrainer": [
+    "Clique em uma ou duas entidades e depois no botão direito: aplica a restrição que elas quase têm.",
+    "Jeito rápido de deixar linhas horizontais, paralelas ou encostadas sem escolher a restrição.",
+    "Se duas restrições forem possíveis, ele escolhe a mais próxima. Confira se é a que você queria.",
+    "Adiciona uma restrição por vez."
+  ],
+  "sketch.constraint.*": [
+    "Escolha as entidades do esboço que a restrição precisa; ela é aplicada assim que forem escolhidas.",
+    "Adicione restrições geométricas primeiro e cotas por último; o esboço se mexe menos quando os tamanhos mudam.",
+    "Um esboço vermelho que não resolve geralmente tem duas cotas dizendo a mesma coisa ou pontos quase repetidos. Apague a última restrição adicionada.",
+    "Restrições funcionam só dentro de um esboço."
+  ],
+  "sketch.constraint.coincident": [
+    "Escolha um ponto e depois um ponto ou curva: eles são unidos.",
+    "Use para fechar folgas e o perfil ficar fechado.",
+    "Unir dois pontos que já estão ligados de outro jeito deixa o esboço superdefinido.",
+    "Funciona só no esboço ativo."
+  ],
+  "sketch.constraint.equal": [
+    "Escolha duas linhas, ou dois círculos ou arcos: ficam com o mesmo comprimento ou raio.",
+    "Cote um e iguale os outros a ele: um número só muda todos.",
+    "Não misture linhas com círculos; igual compara o mesmo tipo.",
+    "Funciona só no esboço ativo."
+  ],
+  "sketch.constraint.fix": [
+    "Escolha pontos ou curvas para travá-los onde estão; escolha de novo para destravar.",
+    "Prefira cotas até a origem: um ponto fixo não acompanha mudanças no projeto.",
+    "Itens fixos demais impedem o esboço de se ajustar quando você muda uma cota.",
+    "Itens fixos ficam parados até serem destravados."
+  ],
+  "sketch.constraint.horizontal_vertical": [
+    "Escolha uma linha, dois pontos, ou um ponto e uma linha. Fica horizontal ou vertical, o que estiver mais perto.",
+    "Segure Shift para pegar o meio de uma linha.",
+    "Uma linha já definida por outras restrições pode recusar; procure conflitos. Em planos que podem girar, prefira paralelo a uma aresta.",
+    "Horizontal e vertical seguem os eixos do próprio esboço, não a tela."
+  ],
+  "sketch.constraint.midpoint": [
+    "Escolha um ponto e uma linha: o ponto vai para o meio da linha.",
+    "Com duas linhas, a segunda fica centrada na primeira.",
+    "Escolha o ponto primeiro, depois a linha.",
+    "Funciona só no esboço ativo."
+  ],
+  "sketch.constraint.polygon": [
+    "Clique nas linhas de uma cadeia fechada e depois no botão direito: viram um polígono regular.",
+    "Desenhe a cadeia aproximada primeiro; precisa de menos ajuste.",
+    "As linhas precisam formar uma cadeia fechada só.",
+    "Todos os lados ficam iguais, com todos os cantos num mesmo círculo."
+  ],
+  "sketch.constraint.symmetry": [
+    "Escolha dois pontos ou curvas e depois a linha de simetria.",
+    "Desenhe a metade aproximada e torne as metades simétricas em relação a uma linha de centro.",
+    "Escolha a linha de espelho por último.",
+    "Funciona só no esboço ativo."
+  ],
+  "sketch.construction": [
+    "Clique em curvas para alternar entre linha normal e de construção.",
+    "Use linhas de construção como auxiliares para restringir, sem criar perfis extras.",
+    "Linhas de construção nunca formam perfis; não transforme o contorno em construção sem querer.",
+    "Muda só o tipo de linha."
+  ],
+  "sketch.create": [
+    "Escolha um plano ou uma face plana para desenhar. A vista gira para ficar de frente.",
+    "Desenhar num plano da origem ou de construção mantém o esboço firme quando a peça muda.",
+    "Um esboço numa face acompanha essa face; apagar ou mudar a face pode quebrá-lo.",
+    "Esboços são planos. Para curvas no espaço, use as ferramentas de esboço 3D."
+  ],
+  "sketch.dimension": [
+    "Escolha uma ou duas entidades, posicione a cota e digite o valor; Enter aplica.",
+    "Digite nomes e expressões, como largura / 2, para amarrar tamanhos.",
+    "Uma cota em algo já definido é recusada ou vira cota de referência. Em peças simétricas, confira a aresta destacada antes de digitar.",
+    "Clique numa cota existente para editá-la."
+  ],
+  "sketch.edit_text": [
+    "Clique numa letra de um texto do esboço para mudar palavras, fonte ou tamanho.",
+    "Mude o texto aqui em vez de apagar, para os recursos feitos com ele continuarem funcionando.",
+    "Fontes muito finas fazem perfis fracos que podem falhar na extrusão.",
+    "Depois de extrudado, o texto vira contorno; não dá para editar como letras no sólido."
+  ],
+  "sketch.ellipse": [
+    "Clique no centro, na ponta do eixo maior e depois num ponto da elipse.",
+    "Cote os dois eixos para ela manter o tamanho.",
+    "Desenhada ao contrário, o eixo maior pode ficar menor que o menor; confira as cotas.",
+    "A elipse fica no plano do esboço."
+  ],
+  "sketch.extend": [
+    "Clique numa curva perto da ponta que quer estender; ela vai até a próxima curva.",
+    "Shift e clique em duas curvas para estender as duas até onde se encontram.",
+    "Se nada estiver no caminho, a linha vai só até onde a prévia mostra.",
+    "Um arco cresce ao longo do seu círculo e vira um círculo inteiro se nada o parar."
+  ],
+  "sketch.fillet": [
+    "Clique em duas curvas que se encontram, ou num canto, e digite o raio.",
+    "Arredonde cantos do esboço quando o arredondamento precisa fazer parte do perfil.",
+    "Um raio maior que a linha mais curta não cabe e é recusado.",
+    "Para arestas de um sólido, use Concordância na aba MODELO: é mais fácil mudar depois."
+  ],
+  "sketch.finish": [
+    "Fecha o esboço e mantém tudo que você desenhou.",
+    "Confira se o esboço tem os perfis que você precisa antes de concluir: áreas fechadas ficam sombreadas.",
+    "Folgas abertas continuam abertas depois de concluir; Extrudar não acha o perfil.",
+    "Dá para editar o esboço de novo pelo navegador ou pelo Histórico."
+  ],
+  "sketch.include_3d": [
+    "Clique em arestas ou vértices do modelo para trazê-los para o esboço.",
+    "Use para desenhar um caminho 3D ao longo das arestas do modelo.",
+    "A geometria incluída acompanha o modelo; mudar o modelo muda ela.",
+    "Traz as arestas como estão; para um contorno plano use Projetar."
+  ],
+  "sketch.insert_dxf": [
+    "Escolha um arquivo DXF e clique onde ele vai; ajuste escala e rotação.",
+    "Confira as unidades: um DXF em polegadas entra 25,4 vezes menor se for lido em milímetros.",
+    "Desenhos com folgas mínimas ou linhas duplicadas não formam perfis fechados. Limpe antes de extrudar.",
+    "Blocos e textos podem entrar como curvas simples."
+  ],
+  "sketch.insert_svg": [
+    "Escolha um arquivo SVG e clique onde ele vai; ajuste o tamanho.",
+    "Logotipos e formas de programas de desenho funcionam bem; converta textos em caminhos lá antes.",
+    "Formas sobrepostas criam muitos perfis pequenos. Una-as no programa de desenho antes.",
+    "Só os contornos entram; cores e preenchimentos são ignorados."
+  ],
+  "sketch.intersect": [
+    "Clique em faces ou arestas; as curvas onde elas cruzam o plano do esboço são adicionadas.",
+    "Use para obter um corte do modelo no esboço.",
+    "Faces que não chegam ao plano do esboço não dão nada.",
+    "As curvas acompanham o modelo quando ele muda."
+  ],
+  "sketch.intersection_curve": [
+    "Clique em duas faces; a curva onde elas se cruzam é adicionada.",
+    "Use como caminho de Varredura ao longo de onde duas formas se encontram.",
+    "Faces que não se cruzam não dão curva.",
+    "A curva é uma curva 3D no esboço."
+  ],
+  "sketch.line": [
+    "Clique em pontos para desenhar uma cadeia de linhas; botão direito ou Esc termina.",
+    "Digite comprimento e ângulo nos campos enquanto desenha. Clique no primeiro ponto de novo para fechar a forma.",
+    "Olhe as marcas de encaixe: uma ponta que não encaixa deixa uma folga e o perfil fica aberto.",
+    "Linhas ficam no plano do esboço."
+  ],
+  "sketch.line.midpoint": [
+    "Clique no meio da linha e depois numa ponta.",
+    "Use para linhas centradas na origem ou num ponto.",
+    "Encaixe o primeiro clique no ponto que deve ser o meio.",
+    "A restrição de ponto médio é adicionada para você."
+  ],
+  "sketch.mirror": [
+    "Escolha as curvas a espelhar e depois a linha de espelho.",
+    "Desenhe metade de uma forma simétrica e espelhe, para as duas metades sempre baterem.",
+    "Escolha uma linha reta como espelho; uma linha de centro é ideal.",
+    "As cópias ficam ligadas aos originais por simetria."
+  ],
+  "sketch.move": [
+    "Escolha entidades do esboço e arraste ou digite quanto mover ou girar.",
+    "Ligue Copiar para deixar os originais no lugar.",
+    "Restrições nas entidades movidas podem puxá-las de volta. Remova as que bloqueiam o movimento.",
+    "Só entidades do esboço ativo podem ser movidas."
+  ],
+  "sketch.offset": [
+    "Escolha uma curva ou cadeia e digite a distância; uma cópia paralela é feita.",
+    "Use para paredes e canais de espessura uniforme.",
+    "Uma distância maior que a curva mais fechada não desloca para dentro; use uma menor.",
+    "As cópias deslocadas ficam ligadas ao original pela distância."
+  ],
+  "sketch.pattern.*": [
+    "Escolha as curvas a repetir e defina quantidade e espaçamento ou ângulo.",
+    "A quantidade inclui o original.",
+    "Cópias sobrepostas criam muitos perfis pequenos. Confira antes de extrudar.",
+    "As cópias ficam ligadas ao original."
+  ],
+  "sketch.point": [
+    "Clique para colocar um ponto.",
+    "Pontos são ótimos centros para Furo: um furo por ponto.",
+    "Encaixe o ponto na geometria ou cote-o, senão ele pode se deslocar.",
+    "Um ponto nunca faz parte de um perfil."
+  ],
+  "sketch.polygon.*": [
+    "Clique no centro e depois num canto ou num lado; digite o número de lados.",
+    "Inscrito fica dentro de um círculo, circunscrito fica em volta: escolha pelo tamanho que você conhece.",
+    "Cote o tamanho do polígono, senão ele muda quando você arrasta um canto.",
+    "A partir de 3 lados; todos os lados ficam iguais."
+  ],
+  "sketch.project": [
+    "Clique em arestas, faces, vértices, eixos ou curvas de outros esboços para projetá-los no esboço.",
+    "Projete as arestas em que você desenha encostado, para o esboço acompanhar quando o modelo mudar.",
+    "Apagar ou mudar a geometria projetada pode quebrar o vínculo. Projeções podem dividir um contorno; deixe-as como construção se forem só referência.",
+    "Curvas projetadas são referências; aparecem em outra cor."
+  ],
+  "sketch.project_to_surface": [
+    "Clique em curvas de outro esboço, botão direito, depois clique na face em que elas devem ser projetadas.",
+    "Use para canais e logotipos em faces curvas.",
+    "Curvas que não atingem a face não dão nada; coloque o esboço acima da face.",
+    "As curvas são projetadas em linha reta ao longo da normal do esboço."
+  ],
+  "sketch.rectangle.*": [
+    "Clique nos cantos, ou no centro e num canto, como a barra de status mostra.",
+    "Digite largura e altura nos campos enquanto desenha.",
+    "Encaixe o primeiro canto na origem ou num ponto para o retângulo ter posição.",
+    "Os lados ficam horizontais e verticais, exceto no retângulo de 3 pontos."
+  ],
+  "sketch.scale": [
+    "Escolha entidades, um ponto base e o fator.",
+    "Use para redimensionar uma forma traçada ou importada antes de cotá-la.",
+    "Cotas nas entidades podem impedir a escala. Apague ou mude-as antes.",
+    "Só entidades do esboço ativo mudam de escala."
+  ],
+  "sketch.slot.*": [
+    "Clique nas pontas ou no centro como a barra de status mostra, depois na largura.",
+    "Digite comprimento e largura nos campos para defini-los exatamente.",
+    "Rasgos em arco precisam que arco e largura caibam; largo demais, o rasgo se dobra.",
+    "O rasgo é um perfil fechado com pontas arredondadas."
+  ],
+  "sketch.spline.*": [
+    "Clique em pontos ao longo da curva; botão direito termina.",
+    "Use o menor número de pontos possível: menos pontos dão uma curva mais suave.",
+    "Mudanças bruscas entre pontos fazem curvas onduladas. Confira com o pente de curvatura.",
+    "Splines são difíceis de cotar; use linhas e arcos onde as medidas exatas importam."
+  ],
+  "sketch.spun_profile": [
+    "Clique num corpo redondo e depois na linha do eixo; o contorno dele é desenhado no esboço.",
+    "Use para copiar o contorno de uma peça torneada para uma nova revolução.",
+    "O eixo precisa ser o eixo de revolução real do corpo.",
+    "Funciona em formas redondas (torneadas)."
+  ],
+  "sketch.text": [
+    "Clique onde o texto começa, digite e escolha fonte e tamanho.",
+    "Use uma fonte grossa para texto que será cortado ou em relevo: traços finos falham primeiro.",
+    "Letras que se tocam formam um perfil só; deixe espaço entre elas.",
+    "O texto segue uma linha reta; não se curva ao longo de curvas."
+  ],
+  "sketch.transform": [
+    "Escolha entidades e defina escala, giro e movimento num passo só.",
+    "Use para posicionar um desenho importado de uma vez.",
+    "Restrições nas entidades podem bloquear a mudança.",
+    "Só entidades do esboço ativo mudam."
+  ],
+  "sketch.trim": [
+    "Clique no pedaço de uma curva a remover, ou arraste por cima de vários pedaços.",
+    "Apare linhas sobrepostas para cada perfil ser uma área fechada e limpa.",
+    "Aparar remove o pedaço clicado até os cruzamentos mais próximos; confira a prévia antes de clicar.",
+    "Restrições no pedaço removido vão junto com ele."
+  ],
+  "solid.align": [
+    "Escolha um ponto, face ou plano nos corpos a mover, depois um onde eles devem ficar.",
+    "Faces e planos também giram para se encontrar, então a peça encosta plana na outra.",
+    "Se cair do lado errado, use Inverter.",
+    "Só os corpos escolhidos se movem; nenhuma junta é criada."
+  ],
+  "solid.boundary_fill": [
+    "Escolha os corpos ferramenta; depois escolha as células (espaços dentro de algumas ferramentas e fora das outras) a preencher.",
+    "Use para fazer um sólido do espaço fechado por vários corpos ou superfícies.",
+    "A célula precisa estar totalmente fechada pelas ferramentas; uma folga pequena quer dizer nenhuma célula.",
+    "Ligue remover ferramentas para descartar os corpos ferramenta depois de preencher."
+  ],
+  "solid.bounding_solid": [
+    "Faz uma caixa em volta dos corpos escolhidos, com uma margem.",
+    "Use para planejar o bloco bruto de usinagem ou o tamanho de uma embalagem.",
+    "Uma caixa em volta de todos os corpos inclui os auxiliares; escolha só os que precisa.",
+    "A caixa segue os eixos do mundo."
+  ],
+  "solid.chamfer": [
+    "Escolha arestas e defina a distância; duas distâncias ou distância e ângulo estão na lista de tipos.",
+    "Use Inverter para trocar em qual face a primeira distância é medida.",
+    "Um chanfro maior que as faces ao lado da aresta é recusado. Cantos internos falham mais; chanfre-os num passo separado.",
+    "Cantos onde três chanfros se encontram são preenchidos para você."
+  ],
+  "solid.coil": [
+    "Defina o diâmetro, dois entre voltas, altura e passo, e o tamanho da seção; posicione num eixo.",
+    "Use para molas e espirais. Para roscas de verdade num eixo, use Rosca.",
+    "Voltas mais próximas que o tamanho da seção se sobrepõem e falham: deixe o passo maior que a seção.",
+    "A seção é redonda ou quadrada, ou um perfil fechado sem furos vindo de um esboço."
+  ],
+  "solid.combine": [
+    "Escolha o corpo alvo, depois os corpos ferramenta; escolha Unir, Cortar ou Interseção.",
+    "Ligue Manter ferramentas para guardar os corpos de corte para usar depois.",
+    "Faces exatamente alinhadas ou corpos que só se tocam por uma aresta podem falhar; deixe-os se sobrepor um pouco.",
+    "O resultado mantém o nome e o componente do alvo."
+  ],
+  "solid.cone": [
+    "Clique num ponto de uma face ou digite a base, depois defina o raio e a altura; um raio no topo faz um tronco.",
+    "Use raio do topo 0 para um cone pontudo.",
+    "Uma altura negativa constrói para o outro lado.",
+    "Para outras formas redondas, desenhe o contorno e use Revolução."
+  ],
+  "solid.cylinder": [
+    "Clique num ponto de uma face e defina diâmetro e altura.",
+    "Use as distâncias às arestas para posicioná-lo; ele as acompanha quando elas mudam.",
+    "Tamanho zero ou negativo é recusado.",
+    "O eixo é X, Y ou Z, ou perpendicular à face plana escolhida."
+  ],
+  "solid.box": [
+    "Clique num ponto de uma face ou use a origem, depois defina comprimento, largura e altura.",
+    "Escolha Unir ou Cortar para somar ou cortar o corpo embaixo.",
+    "Os tamanhos precisam ser maiores que zero.",
+    "Os lados da caixa seguem os eixos do mundo ou a face escolhida."
+  ],
+  "solid.sphere": [
+    "Clique num ponto ou use a origem, depois defina o diâmetro.",
+    "Corte com uma esfera para cavidades redondas e assentos de esfera.",
+    "Tamanho zero ou negativo é recusado.",
+    "A esfera é uma face redonda só; divida para tratar as metades separadamente."
+  ],
+  "solid.torus": [
+    "Defina o raio do anel e o raio do tubo, depois posicione.",
+    "Use para canais de anel de vedação: corte um toro num eixo.",
+    "O raio do tubo precisa ser menor que o raio do anel.",
+    "Para outras seções de anel, desenhe-as e use Revolução."
+  ],
+  "solid.draft": [
+    "Escolha as faces a inclinar, depois o plano ou aresta neutra em que elas giram, e o ângulo.",
+    "Saída típica para moldagem é de 1 a 3 graus; confira depois com Análise de ângulo de saída.",
+    "Ângulo vezes profundidade precisa ficar abaixo da metade da parede ou rasgo mais estreito, senão as faces se encontram e falha. Aplique a saída antes das concordâncias.",
+    "Escolha o plano neutro do lado em que o molde abre. Inclinar um topo arredondado muda a altura dele."
+  ],
+  "solid.emboss": [
+    "Escolha perfis do esboço e a face; defina a profundidade e escolha relevo ou baixo-relevo.",
+    "Use para textos e logotipos em faces planas ou redondas.",
+    "Perfis que passam das bordas da face falham. Algumas fontes e SVGs têm contornos ruins: tente outra fonte, ou extrude o texto e combine.",
+    "Funciona em faces planas e cilindros completos."
+  ],
+  "solid.extrude": [
+    "Escolha um perfil do esboço ou uma face plana, arraste a seta ou digite a distância, depois OK. Atalho E.",
+    "A operação segue o lado: para dentro de um corpo corta, para fora une. Escolha você mesmo quando precisar de outra.",
+    "Confira a seta antes do OK: em planos deslocados ou girados ela costuma apontar ao contrário. Um corte que não faz nada deixou o corpo fora dos alvos ou não alcança material. Só perfis fechados extrudam; curvas abertas precisam de Fino.",
+    "Extrudar vai reto numa direção. Para caminhos curvos use Varredura, para seções que mudam use Loft."
+  ],
+  "solid.fillet": [
+    "Escolha as arestas, digite o raio e olhe a prévia, depois OK. Atalho F.",
+    "Orientação de raio testa raios numa cópia e mostra o maior que constrói; Usar sugerido aplica. Reconhecimento automático encontra arestas parecidas.",
+    "Um raio maior que as faces ao lado da aresta falha. Faça poucas arestas por vez e deixe as concordâncias para o final, depois de cascas, saídas e padrões. Se a cadeia tangente se espalhar por rasgos ou furos, desligue-a.",
+    "Cantos onde três ou mais arestas se encontram, e contornos importados feitos de segmentos minúsculos, falham mais: tente um raio um pouco diferente ou uma segunda concordância. Não há modo de concordância por regra nem arredondamento completo."
+  ],
+  "solid.hole": [
+    "Clique num ponto de uma face, defina diâmetro e profundidade, depois OK. Escolha um esboço para furar em cada ponto dele.",
+    "Escolha rebaixo ou escareado para cabeças de parafuso, ou um tamanho roscado. Salve como predefinição os tamanhos que usa sempre.",
+    "Use as duas distâncias às arestas para posicionar o furo; um furo posto no olho não acompanha a peça quando ela muda.",
+    "Sem profundidade o furo atravessa tudo. Roscas em furos são cosméticas: aparecem, mas não são cortadas, então não saem na impressão."
+  ],
+  "solid.loft": [
+    "Escolha dois ou mais perfis em ordem, de uma ponta à outra; um ponto pode terminar numa ponta.",
+    "Adicione um ou dois trilhos para controlar a forma entre as seções.",
+    "Seções com números diferentes de segmentos torcem; iguale-os ou use um trilho. Seções com quantidades diferentes de furos não fazem loft. Uma seção do meio irregular faz a Casca falhar depois.",
+    "Entre 2 e 50 seções; trilhos não funcionam com seções que têm furos."
+  ],
+  "solid.mirror": [
+    "Escolha os corpos ou recursos, depois o plano de espelho, e clique em OK.",
+    "Modele metade da peça e espelhe, com Combinar ligado para ter um corpo só.",
+    "Se espelhar muitos recursos falhar, espelhe o corpo inteiro.",
+    "O espelho acompanha o plano, então mover o plano move a cópia."
+  ],
+  "solid.move": [
+    "Escolha corpos e arraste as setas ou digite distâncias e ângulos. Aperte M numa face ou aresta para mover faces e arestas.",
+    "Ligue Copiar para manter o original. Escolha o pivô antes de girar.",
+    "Mover um corpo é um passo do histórico; mover um componente muda a posição dele (capture para manter).",
+    "M numa aresta funciona só em arestas retas entre duas faces planas."
+  ],
+  "solid.offset_face": [
+    "Escolha faces e digite a distância; positivo vai para fora do corpo.",
+    "Use em peças importadas para engrossar paredes ou aumentar furos.",
+    "Uma distância que atravessa a peça é recusada. Um valor que termina quase em outra face pode falhar; faça chegar na face ou ficar bem antes dela.",
+    "As faces em volta precisam esticar para se encontrar; funciona melhor quando são planas ou simples."
+  ],
+  "solid.pattern.circular": [
+    "Escolha os recursos ou corpos, o eixo, a quantidade e o ângulo total.",
+    "Escolha uma face ou aresta redonda como eixo para o padrão acompanhar a peça.",
+    "A quantidade inclui o original. Toda cópia precisa cair em material; faces exatamente alinhadas podem alternar entre funcionar e falhar.",
+    "Até 1000 cópias; um ângulo parcial põe cópias nas duas pontas."
+  ],
+  "solid.pattern.path": [
+    "Escolha os recursos ou corpos, as curvas do caminho, a quantidade e o espaçamento.",
+    "Use a orientação pelo caminho para as cópias girarem com a curva.",
+    "O caminho precisa ser uma cadeia de curvas ligadas.",
+    "Cópias além do fim do caminho não são feitas."
+  ],
+  "solid.pattern.rectangular": [
+    "Escolha os recursos ou corpos, uma direção, a quantidade e o espaçamento; uma segunda direção é opcional.",
+    "Escolha uma aresta como direção para acompanhar a peça.",
+    "A quantidade inclui o original. Toda cópia precisa cair no corpo; cópias que caem para fora podem fazer o padrão inteiro falhar. Faça um recurso por vez se vários falharem juntos.",
+    "Até 1000 cópias em cada direção; padrões muito grandes são lentos."
+  ],
+  "solid.pipe": [
+    "Escolha curvas do caminho e defina o diâmetro; defina uma parede para ficar oco.",
+    "O jeito mais rápido de modelar cabos, tubos e fios.",
+    "Curvas mais fechadas que o raio do tubo se dobram e falham.",
+    "A seção é sempre redonda."
+  ],
+  "solid.press_pull": [
+    "Arraste uma face para empurrar ou puxar, ou uma aresta para arredondar. A distância conta a partir de onde a face está agora. Atalho Q.",
+    "Positivo adiciona material, negativo corta. Em peças importadas é a edição mais rápida.",
+    "Puxões grandes em faces com vizinhas curvas podem falhar; use Deslocar face para mais controle.",
+    "É um passo do histórico e pode ser editado como qualquer recurso."
+  ],
+  "solid.remove": [
+    "Escolha corpos para tirar do projeto a partir deste ponto do histórico.",
+    "Use para corpos auxiliares, como uma ferramenta de corte que não serve mais.",
+    "Recursos anteriores no histórico ainda veem o corpo; mova o marcador para conferir.",
+    "Remover não é apagar: o corpo volta se você recuar o histórico para antes dele."
+  ],
+  "solid.replace_face": [
+    "Escolha faces planas, depois o plano ou face paralela para onde elas devem ir.",
+    "Use para deixar uma face rente a outra peça ou a um plano de construção.",
+    "O alvo precisa ser paralelo às faces.",
+    "Funciona só em faces planas."
+  ],
+  "solid.revolve": [
+    "Escolha um perfil e um eixo, defina o ângulo (360 para uma volta completa), depois OK.",
+    "Use uma linha do esboço, aresta do modelo ou face redonda como eixo; ele acompanha mudanças.",
+    "O perfil precisa ficar de um lado só do eixo: gire metade da forma 360 graus, não a forma inteira 180. Encostar no eixo pode.",
+    "No plano XZ o sentido para cima do esboço vai ao longo de menos Z do mundo: confira a prévia."
+  ],
+  "solid.rib": [
+    "Escolha curvas abertas num esboço, defina a espessura, e a nervura cresce até a próxima face.",
+    "Desenhe só a linha de cima da nervura; ela preenche até a peça.",
+    "Se a nervura crescer para o lado errado, use Inverter.",
+    "As pontas da curva precisam ficar sobre material para a nervura alcançá-lo."
+  ],
+  "solid.scale": [
+    "Escolha corpos e digite o fator; fatores por eixo esticam o corpo.",
+    "Use para compensar contração ou corrigir as unidades de uma peça importada (25,4 para polegadas).",
+    "Escala desigual transforma círculos em elipses; furos deixam de ser redondos.",
+    "A escala é em torno da origem escolhida; o corpo se move se a origem estiver longe."
+  ],
+  "solid.shell": [
+    "Escolha as faces a remover e defina a espessura da parede. Sem face escolhida, o corpo fica oco por dentro.",
+    "Escolha para dentro, para fora ou os dois. Ligue a cadeia tangente para abrir também as faces arredondadas ao lado das escolhidas.",
+    "A parede precisa ser mais fina que o menor arredondamento interno: parede de 3 mm falha numa concordância de 2 mm. Aplique Casca antes de concordâncias pequenas e antes de dividir; se ainda falhar, tire os detalhes pequenos, aplique a casca e ponha os detalhes de volta.",
+    "Uma casca tem uma espessura só; para paredes diferentes, aplique em corpos separados e combine. Parede mais grossa que a peça, ou zero, é recusada."
+  ],
+  "solid.split_body": [
+    "Escolha o corpo, depois um plano, uma face de outro corpo ou uma linha de esboço para cortar.",
+    "Divida para impressão em várias cores ou para peças feitas separadamente.",
+    "A superfície de corte precisa atravessar o corpo inteiro. Divida no fim do histórico: editar tamanhos anteriores depois da divisão pode quebrar os recursos seguintes.",
+    "Uma face de outro corpo é estendida para cortar; uma linha de esboço corta ao longo da normal do esboço."
+  ],
+  "solid.split_face": [
+    "Escolha as faces, depois um plano, uma face ou curvas de esboço para dividi-las.",
+    "Use para dar a uma parte da face sua própria saída, cor ou deslocamento.",
+    "A ferramenta de divisão precisa cruzar a face.",
+    "O corpo continua inteiro; só a face é dividida."
+  ],
+  "solid.sweep": [
+    "Escolha o perfil, depois as curvas do caminho em ordem, e clique em OK.",
+    "Comece o caminho no plano do perfil, perpendicular a ele, para o resultado mais limpo.",
+    "O perfil precisa ser menor que a curva mais fechada do caminho, senão o sólido se dobra. Se a varredura sólida falhar, tente Varredura de superfície e feche depois. Trilhos precisam de um caminho sem cantos vivos.",
+    "Torção de até 4 voltas; escala final de 0,01 a 100."
+  ],
+  "solid.thread": [
+    "Escolha uma face redonda; o tamanho que cabe é escolhido. Mude tamanho, comprimento ou sentido, depois OK.",
+    "Roscas cosméticas só desenham a rosca e não saem na impressão. Para um parafuso ou porca impresso em 3D, ligue modelada.",
+    "Rosca modelada é pesada: pode levar de segundos a minutos e deixa cada passo seguinte mais lento. Adicione por último.",
+    "Raios de raiz e crista e classes de tolerância não são modelados."
+  ],
+  "solid.web": [
+    "Escolha curvas abertas; cada uma vira uma parede da espessura definida.",
+    "Use para grades de paredes finas dentro de uma caixa.",
+    "Paredes que se cruzam se unem.",
+    "Cada curva precisa ter material em volta para crescer."
+  ],
+  "surface.*": [
+    "Escolha as curvas, arestas ou faces que a ferramenta precisa, defina os tamanhos, depois OK.",
+    "Superfícies não têm espessura. Costure superfícies fechadas num sólido ou use Espessar.",
+    "Folgas pequenas entre superfícies impedem a costura; confira a tolerância.",
+    "Corpos de superfície não têm volume nem massa até virarem sólidos."
+  ],
+  "surface.stitch": [
+    "Escolha corpos de superfície para costurar; um conjunto fechado vira sólido.",
+    "Aumente um pouco a tolerância se folgas pequenas impedirem a costura.",
+    "Superfícies que se sobrepõem em vez de se encontrar borda com borda não costuram.",
+    "Uma tolerância grande pode fechar folgas que deviam ficar abertas; mantenha pequena."
+  ],
+  "surface.thicken": [
+    "Escolha superfícies e defina a espessura; negativo vai contra a normal.",
+    "Use simétrico para crescer igual dos dois lados.",
+    "Espessura maior que a curva mais fechada da superfície falha, assim como lofts torcidos e splines irregulares. Espesse uma face por vez para achar a ruim.",
+    "Use Unir ou Cortar para juntar o resultado a outros corpos."
+  ],
+  "timeline.compute_all": [
+    "Reconstrói todos os recursos do histórico desde o começo.",
+    "Use depois de mudanças grandes para ver quais recursos falham.",
+    "O primeiro recurso vermelho é o problema real; os vermelhos depois dele geralmente vêm dele. Conserte o primeiro.",
+    "Não muda o projeto, só o reconstrói."
+  ],
+  "timeline.delete": [
+    "Apaga os recursos selecionados; um esboço leva junto os recursos feitos a partir dele.",
+    "A janela lista o que mais vai junto e o que vai falhar, antes de qualquer mudança.",
+    "Confira essa lista: apagar passos do começo pode quebrar boa parte do modelo. Desfazer traz de volta.",
+    "Recursos apagados saem do projeto; Desfazer é o único caminho de volta."
+  ],
+  "timeline.play": [
+    "Reproduz o histórico passo a passo, do marcador até o fim.",
+    "Use para ver como um projeto foi construído ou achar onde algo deu errado.",
+    "Aperte Esc ou o botão de novo para parar.",
+    "Não muda o projeto."
+  ],
+  "timeline.timings": [
+    "Lista os recursos mais lentos do histórico com quanto cada um levou.",
+    "Conserte os mais lentos primeiro: roscas modeladas, padrões grandes e concordâncias complexas.",
+    "Os tempos variam de uma vez para outra; olhe as diferenças grandes.",
+    "Só mede; não muda nada."
+  ],
+  "cam.toolpath": [
+    "Escolha uma face plana virada para cima, escolha Bolsão, Perfil ou Gravação e a ferramenta, e o caminho aparece na prévia.",
+    "Salve o G-code como .nc, .gcode, .ngc ou .tap para a sua máquina.",
+    "Bolsão limpa o interior da face; Perfil corta em volta por fora, atravessando a peça: escolha o que você quer.",
+    "Só caminhos 2,5D simples. Sempre confira o caminho no software da própria máquina antes de cortar."
+  ],
+  "file.export_drawing": [
+    "Escolha o tamanho da folha (A4 a A1) e a projeção; as vistas frontal, superior, direita e isométrica são posicionadas para você.",
+    "Deixe ele escolher uma escala padrão que cabe, ou digite uma e ele confere se cabe.",
+    "O 1º diedro é o padrão; mude para o 3º diedro se sua oficina usa esse.",
+    "Só cotas gerais; o desenho é salvo em PDF, SVG ou DXF e não acompanha mudanças posteriores."
+  ],
+  "inspect.print_check": [
+    "Verifica os corpos para impressão 3D: balanços, malhas abertas e paredes finas.",
+    "Ele também testa seis direções e lista pelo balanço; use a melhor antes de mandar para o fatiador.",
+    "Defina a parede mínima da sua impressora (padrão 0,8 mm) e o ângulo de balanço (padrão 45 graus).",
+    "É só uma verificação; não conserta a peça. A espessura é amostrada, então pontos muito pequenos podem passar."
+  ],
+  "inspect.stress": [
+    "Escolha as faces fixas e as faces com carga, digite a força em newtons e rode.",
+    "Use para comparar projetos e achar pontos fracos, não como prova final de resistência.",
+    "Dê ao corpo o material real antes, senão o fator de segurança fica errado.",
+    "Estimativa linear rápida numa grade de voxels: sem contato, sem flexões grandes, sem fadiga."
+  ],
+  "sketch.fit_curves_to_section": [
+    "Clique num corpo de malha ou sólido; onde ele cruza o plano do esboço é ajustado com linhas e arcos.",
+    "Posicione o plano do esboço na parte do escaneamento que quer reconstruir e depois cote as curvas ajustadas.",
+    "Escaneamentos com ruído dão muitos pedaços curtos; limpe com Aparar e restrições antes de extrudar.",
+    "As curvas são uma cópia: não acompanham o corpo se ele mudar."
+  ],
+  "sketch.isoparametric_curve": [
+    "Clique num ponto de uma face; uma curva da grade da própria face é desenhada passando por ele. Segure Shift para a outra direção.",
+    "Use como linha de divisão ou caminho de varredura que segue a superfície.",
+    "Clique na face certa: numa face plana a curva é só uma linha reta.",
+    "A curva fica ligada à face e a acompanha."
+  ]
+}

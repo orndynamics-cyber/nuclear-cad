@@ -1101,6 +1101,11 @@ preference_settings! {
     /// The Getting Started card (five first steps) was finished or skipped: it shows once, on
     /// the first design opened, and does not come back.
     tour_done: bool = false, PAGE_INTERFACE;
+    /// While a tool is open, a small card in the view's corner with how to use it, a tip, the
+    /// usual problems and its limits (`tool_tips`). Off: no cards, as before.
+    tool_tips: bool = true, PAGE_INTERFACE => check_id("prefs.tool_tips");
+    /// How many times each tool's card has opened: unfolded the first few times, then folded.
+    tool_tips_seen: std::collections::BTreeMap<String, u32> = Default::default(), PAGE_INTERFACE;
     /// Put the feature history to the left of the browser instead of below the viewport.
     timeline_left: bool = false, PAGE_INTERFACE;
     /// Measured outer width; the contents react to this width without a names mode.

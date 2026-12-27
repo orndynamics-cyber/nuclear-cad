@@ -1,0 +1,980 @@
+{
+  "_sketch": [
+    "Pick a tool in the SKETCH tab and click in the view. Finish Sketch keeps the work; Cancel Sketch throws away what changed since you opened it.",
+    "Draw roughly, then add constraints, then dimensions. Black means fully defined; a closed profile and a fully defined sketch are not the same thing.",
+    "Profiles that look closed but aren't are the most common problem: a tiny gap, two lines on top of each other, or an end near but not on a point. Only shaded areas are closed. Projected edges can split a loop; make them construction lines if they are only a reference.",
+    "A sketch is flat on its plane. Use Project or Include 3D Geometry to bring model edges in, and a 3D sketch tool only where a curve must leave the plane."
+  ],
+  "appearance.assign": [
+    "Pick bodies, faces or components, choose a look and press OK.",
+    "A face's appearance wins over its body's, so you can colour one face without repainting the part.",
+    "Appearance does not change mass. For weight use Physical Material instead.",
+    "Looks are for the view and renders only; they are not saved into STL files."
+  ],
+  "assembly.bom": [
+    "Opens the list of the parts in the design, with their counts, materials and mass.",
+    "Name your components well: the list uses their names as the part names.",
+    "A part with no material has no real mass. Give it a Physical Material first.",
+    "Bodies that are not in a component are listed with the component that holds them."
+  ],
+  "canvas.decal": [
+    "Pick a flat face; the image is centred where you clicked. Set width, angle and opacity.",
+    "Use a decal for labels and logos you want to see on the part.",
+    "Pick a planar face: curved faces are not accepted for decals.",
+    "A decal is a picture on the face: it adds no geometry and is not exported to meshes."
+  ],
+  "canvas.edit": [
+    "Drag the arrows to move, the ring to turn and the corner arrows to scale the image.",
+    "Use Calibrate: click two points on the image whose real distance you know, then type it.",
+    "Calibrate before you trace or sketch over it, or the model ends up at the wrong size.",
+    "Trace finds outlines from contrast. Photos with shadows trace worse; lower the sensitivity or even out the light."
+  ],
+  "canvas.insert": [
+    "Choose a PNG or JPEG, then click a plane or a flat face to place it.",
+    "Lower the opacity so the sketch lines stay easy to see over the picture.",
+    "A photo taken at an angle is distorted. Use a straight-on picture, or a drawing, for real dimensions.",
+    "A canvas is a reference picture only: it does not cut or join anything."
+  ],
+  "component.capture_position": [
+    "Keeps the positions you dragged components to, as a step in the history.",
+    "Capture after arranging an assembly by hand, so a recompute does not put the parts back.",
+    "Joints still win: a jointed component moves back to what its joint allows.",
+    "Revert Position throws away moves that were not captured yet."
+  ],
+  "component.create": [
+    "Type a name and press OK. The new component becomes the active one.",
+    "Make one component per real part: joints, the parts list and exports all work per component.",
+    "New bodies go into the active component. Check which one is active before you model.",
+    "The first component of a design is grounded (fixed); later ones are free until jointed."
+  ],
+  "component.insert_design": [
+    "Choose a design file; it comes in as a linked component you can place and joint.",
+    "Edit the original design to change every copy that uses it.",
+    "Moving or renaming the original file breaks the link. Keep linked designs in the project folder.",
+    "A linked component is read-only here; edit it in place or open its own design."
+  ],
+  "component.revert_position": [
+    "Puts dragged components back where the design last captured them.",
+    "Use it after trying positions by hand, to go back to the saved arrangement.",
+    "Moves you wanted to keep must be captured first, or they are lost.",
+    "It only touches pending moves; joints and earlier captures stay as they are."
+  ],
+  "config.configure": [
+    "Opens the configurations table: each row is a variant with its own parameter values and suppressed features.",
+    "Drive the sizes with named parameters first; then each row only changes those values.",
+    "Suppressing a feature that later ones depend on makes those fail too. Check the History after switching.",
+    "Every row rebuilds the same history. Variants that need different modelling steps are better as separate designs."
+  ],
+  "config.table": [
+    "Shows the configurations table with the active row.",
+    "Pick a row to switch the whole design to that variant.",
+    "If the design no longer matches the active row, the table says so: apply the row again or update it.",
+    "Columns are parameters and suppressed features only."
+  ],
+  "construct.axis.*": [
+    "Pick what the axis goes through: a round face, an edge, two points or two planes, then OK.",
+    "Name the axis. Revolve, Circular Pattern and joints can use it, and they follow when it moves.",
+    "Pick on the real geometry, not near it: a miss picks the face behind or nothing at all.",
+    "An axis is reference geometry: it is not exported and has no volume."
+  ],
+  "construct.plane.*": [
+    "Pick the references the plane needs; the preview shows where it lands. Press OK.",
+    "Sketch on construction planes instead of faces that may change, so later edits don't move the sketch.",
+    "Planes that follow edited faces move with them. Check sketches on them after big changes.",
+    "A plane is infinite in the model but drawn small. It is reference geometry only."
+  ],
+  "construct.plane.at_angle": [
+    "Pick a plane or flat face, then the axis or straight edge it turns about, and type the angle.",
+    "Use it for sloped features: sketch the slope on the new plane instead of computing coordinates.",
+    "Pick an axis that lies in the base plane, or the result is turned about an unexpected line.",
+    "The angle is measured from the base plane about the axis; a negative angle turns the other way."
+  ],
+  "construct.plane.midplane": [
+    "Pick two planes or flat faces; the plane goes halfway between them.",
+    "Mirror and symmetric extrudes work well from a midplane of the part's two side faces.",
+    "If the faces meet at an angle, the plane bisects that angle instead.",
+    "It follows the faces, so it moves when the part's width changes."
+  ],
+  "construct.plane.offset": [
+    "Pick a plane or flat face and type the distance, or pick a point for the plane to pass through.",
+    "Use expressions or parameters for the offset so the plane follows design changes.",
+    "A negative distance goes to the other side. Check the preview before OK.",
+    "The new plane stays parallel to its base."
+  ],
+  "construct.point.*": [
+    "Pick the references the point needs, then OK.",
+    "Points are good start points for holes, joints and measuring.",
+    "When two edges do not meet, Point Through Two Edges takes where they come closest.",
+    "A construction point is reference geometry only."
+  ],
+  "contact.*": [
+    "Choose which components touch each other while you drag them or run motion.",
+    "Put only the parts that really touch in a contact set: fewer parts move faster.",
+    "Contact on detailed or meshed parts can make dragging slow.",
+    "Contact stops parts passing through each other; it does not simulate friction or forces."
+  ],
+  "explode.create": [
+    "Pick components and drag or type how far each moves; each step is saved in the exploded view.",
+    "Explode from the outside in, one direction per step, so the view reads like assembly instructions.",
+    "An exploded view does not move the real assembly; switch back to see the parts in place.",
+    "Steps are straight moves and turns; there are no curved paths."
+  ],
+  "face.delete": [
+    "Pick the faces to remove and press OK; the faces around close the gap.",
+    "Good for taking off a fillet, a hole or a boss on an imported part that has no history.",
+    "If the neighbours cannot meet, the delete is refused. Turn off healing to leave the gap as a surface.",
+    "Healing extends the neighbouring faces: it works best on planes and simple shapes."
+  ],
+  "file.insert_mesh": [
+    "Choose an STL, 3MF, OBJ, PLY or glTF file. It comes in as a mesh body in a new component.",
+    "Check the size right after inserting: STL files have no units, so a part in inches looks 25 times too small.",
+    "A mesh with holes cannot be converted. Accept the repair offer, or use Repair Mesh first.",
+    "A mesh is made of triangles: Fillet, Shell and other solid tools need Convert Mesh first."
+  ],
+  "file.insert_step": [
+    "Choose a STEP, IGES, FreeCAD or Rhino file. Its bodies come in as a new component.",
+    "If the part arrives lying on its side, insert again with Y up.",
+    "An imported part has no history. Change it with Press Pull, Offset Face, Delete Face and Move Face.",
+    "An assembly comes in as nested components held together as one rigid group until you unlock it."
+  ],
+  "file.save_mesh": [
+    "Choose the bodies, the format (STL or 3MF) and the quality, then save.",
+    "Use 3MF when you can: it keeps units and colours. STL keeps triangles only.",
+    "Low quality makes round holes faceted. Use high quality for parts that will be printed.",
+    "The mesh is a copy: later changes to the design are not in the saved file."
+  ],
+  "file.send_to_slicer": [
+    "Pick a slicer from the list; Nuclear saves the bodies as a mesh and opens them there.",
+    "Select only the bodies you want to print before sending.",
+    "If the slicer is not found, add its program under Custom.",
+    "What the slicer gets is a mesh copy, not the editable design."
+  ],
+  "frame.member": [
+    "Pick the frame sketch; every straight line becomes one member. Choose the profile and size, then OK.",
+    "Draw the frame as centre lines; change the profile later without redrawing.",
+    "Construction and projected lines are skipped. Members overlap at corners until you trim or combine them.",
+    "One straight member per line, from its start to its end; curves don't become members."
+  ],
+  "inspect.accessibility": [
+    "Colours the faces a tool can reach from one direction.",
+    "Set the direction to how the part sits in the machine.",
+    "Faces in red are undercuts: they need another setup or a different tool.",
+    "The view is an analysis only and does not change the model. Click the tool again to turn it off."
+  ],
+  "inspect.center_of_mass": [
+    "Shows the centre of mass of all bodies; click a body for its own.",
+    "Give bodies a Physical Material so mixed materials put the centre in the right place.",
+    "Open or broken bodies have no volume and are left out of the result.",
+    "It assumes each body has an even density throughout."
+  ],
+  "inspect.colored_components": [
+    "Gives every component a temporary colour of its own.",
+    "Turn it on to see which bodies belong to which part in a busy assembly.",
+    "The colours are not saved as appearances; turn it off to see the real looks again.",
+    "It changes only the view."
+  ],
+  "inspect.continuity": [
+    "Colours the edges by how smoothly their faces meet; click an edge for its numbers.",
+    "Check G1 or G2 on surfaces that must look smooth before you add fillets next to them.",
+    "A small step in continuity can still show in a shiny render. Use Zebra as well.",
+    "Click the button again to turn the colours off."
+  ],
+  "inspect.curvature_comb": [
+    "Click sketch curves or model edges to draw their curvature combs.",
+    "A smooth comb with no sudden jumps means a smooth, good-looking curve.",
+    "If the comb is too long or too short, change its scale instead of reading it wrongly.",
+    "It is a view of the curve only; nothing is changed."
+  ],
+  "inspect.curvature_map": [
+    "Colours the faces by how tightly they curve: red is the radius you set.",
+    "Set the red radius to your smallest tool or fillet to spot places that are too tight.",
+    "Small triangles on meshed bodies give noisy colours; use it on solid faces.",
+    "View only. Click the tool again to turn it off."
+  ],
+  "inspect.draft": [
+    "Colours faces by their draft angle against the pull direction.",
+    "Set the pull direction to how the part leaves the mould and the minimum angle you need.",
+    "Faces near 0 degrees will stick in the mould. Add Draft to them.",
+    "View only. Click the tool again to turn it off."
+  ],
+  "inspect.environment_map": [
+    "Shows the bodies with a reflective environment to judge how smooth they are.",
+    "Turn the model slowly: breaks in the reflections show where surfaces don't meet smoothly.",
+    "Use it with Zebra; one alone can miss small problems.",
+    "View only. Click the tool again to turn it off."
+  ],
+  "inspect.interference": [
+    "Pick the components or bodies to check; the overlaps are listed and shown in red.",
+    "Run it before you export an assembly for manufacture.",
+    "Parts that are only touching are not an interference; parts that overlap even a little are.",
+    "It checks the current positions only, not every position during motion."
+  ],
+  "inspect.isocurve": [
+    "Click faces to draw their isoparametric curves.",
+    "Uneven spacing shows where a surface is stretched or bunched up.",
+    "Use more curves on large faces to see small changes.",
+    "View only; nothing changes in the model."
+  ],
+  "inspect.measure": [
+    "Click one or two items: edges, faces, points or bodies. The panel shows sizes, distances and angles.",
+    "Pick two items to get the minimum, maximum and centre-to-centre distances, and the angle.",
+    "Check the units shown in the panel. A body that is not closed has no volume or mass.",
+    "Measure reads the model as it is now; it does not add a dimension that follows changes."
+  ],
+  "inspect.minimum_radius": [
+    "Click sketch curves, edges or faces to find their tightest bend.",
+    "Compare it with your fillet radius or tool size: smaller than that will not build or cannot be machined.",
+    "A sharp corner has no radius and is reported as such.",
+    "It reports the smallest radius found and where; nothing changes."
+  ],
+  "inspect.section": [
+    "Pick a plane or flat face; the view is cut there. Drag or type the offset.",
+    "Turn on hatching to see the cut faces clearly, and flip to look from the other side.",
+    "A section only cuts the view. Use Split Body if you really want two pieces.",
+    "It shows one cutting plane at a time."
+  ],
+  "inspect.zebra": [
+    "Shows stripes on the bodies to check how smoothly faces meet.",
+    "Stripes that run on without a kink mean the faces meet smoothly (G1 or better).",
+    "A jump in the stripes marks a sharp or poorly matched join.",
+    "View only. Click the tool again to turn it off."
+  ],
+  "joint.*": [
+    "Pick the two joints or parts the coupling links, set the ratio, then OK.",
+    "Test it with Drive Joints right after, to see the motion goes the right way.",
+    "If the motion runs backwards, use a negative ratio or swap the order.",
+    "Couplings link motion only: they don't model teeth, forces or slip."
+  ],
+  "joint.as_built": [
+    "Pick two components that already sit where they should, choose the motion type, then OK.",
+    "Use it for parts you placed with Move or Align: nothing jumps, the joint keeps the position.",
+    "Choose the motion type carefully: rigid locks, revolute turns, slider slides.",
+    "An as-built joint needs the parts in separate components."
+  ],
+  "joint.create": [
+    "Pick a snap point on the moving component, then one on the part it attaches to; choose the joint type and OK.",
+    "The first component picked is the one that moves. Pick the free part first and the fixed part second.",
+    "Both picks must be on different components. If the part lands flipped, use the flip control; move it near its place first.",
+    "Limits, offsets and angles can be set in the window; motion is kinematic only, without forces."
+  ],
+  "joint.drive": [
+    "Pick a joint and drag the slider or type a value to move it.",
+    "Drive to the joint's limits to check nothing collides at the ends.",
+    "If nothing moves, the component may be grounded or held by another joint.",
+    "Driving is a check; it does not save a new position."
+  ],
+  "joint.motion_link": [
+    "Pick two joints and type the ratio between them.",
+    "Example: 5 mm per 360 degrees links a turning screw to its nut.",
+    "Units are the second joint's per the first's: millimetres per degree when a turn drives a slide.",
+    "It links the joints' values only, without forces."
+  ],
+  "joint.origin": [
+    "Place a joint origin on a component where a joint will attach later.",
+    "Use it when the attachment point is not on a vertex or circle centre that you can snap to.",
+    "Put it on the component that it belongs to, or it moves with the wrong part.",
+    "It is a reference point only; it does not move anything by itself."
+  ],
+  "joint.rigid_group": [
+    "Pick components that should move together as one.",
+    "Faster and clearer than many rigid joints between the same parts.",
+    "Parts in a rigid group cannot move against each other, even when jointed to other parts.",
+    "Unlock the group to move the parts on their own again."
+  ],
+  "material.assign": [
+    "Pick bodies and choose a material such as steel, aluminium or ABS, then OK.",
+    "Assign materials before you check mass, the parts list or stress.",
+    "Choosing a material also sets its look. Use Appearance afterwards if you need another colour.",
+    "Mass is only right for closed solid bodies."
+  ],
+  "mesh.convert": [
+    "Pick a mesh body and set the tolerance; it is rebuilt as faces the solid tools can use.",
+    "Repair the mesh first if it has holes; Convert Mesh needs a closed mesh.",
+    "Repair and reduce the mesh first: a few thousand triangles is enough for most parts. Very dense meshes convert slowly into thousands of faces.",
+    "The result has flat faces from the triangles: holes stay faceted, not true circles."
+  ],
+  "mesh.repair": [
+    "Pick a mesh body; Repair Mesh welds cracks, removes bad triangles, turns them all the same way and fills holes.",
+    "Turn on Show Mesh Triangles in Settings to see where the problems are.",
+    "Large missing areas are filled flat. Check the result before you convert it.",
+    "Repair fixes the triangles; it does not bring back detail that the file does not have."
+  ],
+  "motion.study": [
+    "Add joints and key values along a timeline, then play the motion.",
+    "Start with one joint, play it, then add the next.",
+    "If parts pass through each other, add a contact set or check the joint limits.",
+    "Motion is kinematic: no gravity, mass or forces."
+  ],
+  "motion.trace": [
+    "Pick a point on a moving part; its path is drawn as you drive the motion.",
+    "Use the traced path to check clearances or to sketch a slot that follows it.",
+    "Pick on the part that moves, not the fixed one, or the trace is a single dot.",
+    "The trace is a reference curve; it does not change the parts."
+  ],
+  "parameters.change": [
+    "Add named values, such as wall = 2 mm, and use the names in any dimension box.",
+    "Type expressions with units, like wall * 2 + 1 mm. Every feature that uses a name follows when it changes.",
+    "Change a value and look at the result while you model, not only at the end. Editing early sizes can move fillets to other edges; check them after big edits.",
+    "Names must start with a letter and cannot repeat."
+  ],
+  "parts.fastener": [
+    "Pick the round edge of a hole; the fastener is centred on its axis. Choose the family and size, then OK.",
+    "Press Check Fastener Fit: it tells you if the head is too wide, the hole too small or a countersink is missing.",
+    "Modeled thread is heavy: one screw can take from seconds to over a minute. Use Standard or Lightweight for assemblies.",
+    "If no hole is picked, the screw is placed at the point you clicked and nothing checks the fit."
+  ],
+  "plastic.*": [
+    "Pick where the feature goes, set its sizes, then OK.",
+    "Set the plastic rules first, so wall thickness and draft come from one place.",
+    "Keep walls even: thick spots cause sink marks and warping in moulded parts.",
+    "Plastic features are geometry helpers; they do not simulate the moulding."
+  ],
+  "pointcloud.insert": [
+    "Choose a PLY, XYZ or PTS file and set its units.",
+    "Turn on Center to bring a scan that is far from the origin near it.",
+    "Huge scans are thinned to the point limit; raise it only if you need the detail, as more points are slower.",
+    "A point cloud is a reference: it is never a body and cannot be cut or joined."
+  ],
+  "render.*": [
+    "Set the scene, lights and camera, then start the render.",
+    "Make a quick low-quality render first, then render the final at full quality.",
+    "Large images and many samples take long; the window stays usable while it renders.",
+    "The render does not change the design."
+  ],
+  "sheet.*": [
+    "Pick the sheet edges or faces the tool needs, set its sizes, then OK.",
+    "Set the sheet metal rules first: thickness, bend radius and relief come from them.",
+    "A bend too tight for the thickness will crack in real metal. Keep the bend radius at least the thickness.",
+    "Sheet tools work on sheet metal bodies. Use Convert to Sheet Metal on a plain solid first."
+  ],
+  "sheet.convert": [
+    "Pick a solid of even thickness and the face that stays fixed; it becomes a sheet metal body.",
+    "Shell a box first to get even walls, then convert it.",
+    "Walls of different thickness cannot be converted.",
+    "Corners must be able to become bends; sharp closed corners need a rip or a relief."
+  ],
+  "sheet.flange": [
+    "Pick sheet edges and set the flange length and angle, then OK.",
+    "Pick several edges at once; the corners between them are relieved for you.",
+    "Flanges that would collide with each other are refused. Shorten them or change the angle.",
+    "The bend uses the sheet's rule for radius and relief."
+  ],
+  "sheet.flat_pattern": [
+    "Makes the flat pattern of the sheet metal body, ready for cutting.",
+    "Export the flat pattern as a drawing or DXF for the laser cutter.",
+    "Check bend lines and the bend allowance with your supplier's numbers (K factor).",
+    "Only bodies that unfold cleanly have a flat pattern."
+  ],
+  "sheet.unfold": [
+    "Unfolds every bend of the last sheet body so you can work on it flat.",
+    "Add holes and cuts that must cross bends while it is unfolded, then Refold.",
+    "Remember to Refold: features after the unfold are built on the flat sheet.",
+    "All bends unfold together."
+  ],
+  "sketch.arc.*": [
+    "Click the points the arc needs, in the order the status line shows.",
+    "Type the radius or sweep in the boxes while you draw, instead of fixing them later.",
+    "Make sure the arc ends snap onto lines, or the profile stays open.",
+    "Arcs stay in the sketch plane, except 3D Arc."
+  ],
+  "sketch.arc.tangent": [
+    "Click the end of a line or arc, then the end of the new arc.",
+    "Use it to round off a path smoothly without a separate fillet.",
+    "Start exactly on an end point, or the arc won't be tangent.",
+    "The tangent constraint is added for you; you can delete it later."
+  ],
+  "sketch.auto_constrain": [
+    "Finds the constraints the sketch nearly has, then adds dimensions until it is fully defined.",
+    "Draw roughly to size first; the closer the drawing, the better the guesses.",
+    "Check the dimensions it chose: they may not be the ones you want to edit later.",
+    "Things more than the tolerance away from horizontal, parallel or touching are not caught."
+  ],
+  "sketch.blend_curve": [
+    "Click near the ends of two curves; a smooth curve joins them.",
+    "Use it to join two pieces smoothly where a single arc is not enough.",
+    "Click close to the ends you want to join; the near end is used.",
+    "The blend is a spline: it is smooth but not a true arc."
+  ],
+  "sketch.break": [
+    "Click a curve where it should split into two pieces.",
+    "Break a curve before giving each part its own constraint or line type.",
+    "Click exactly on the curve; a miss picks nothing.",
+    "Breaking does not remove anything; the two pieces still touch."
+  ],
+  "sketch.cancel": [
+    "Leaves the sketch and undoes everything changed since you opened it.",
+    "Use it when an edit went wrong and you want the sketch back as it was.",
+    "Everything drawn since opening is lost; Undo brings it back once.",
+    "If the history no longer leads back to that point, use Undo instead."
+  ],
+  "sketch.centerline": [
+    "Click lines to turn them into centre lines.",
+    "Use a centre line as the axis for Revolve or as a mirror line.",
+    "Centre lines are never part of a profile, so don't use them for outlines.",
+    "It changes the line type only; the line stays where it is."
+  ],
+  "sketch.chamfer.*": [
+    "Click two lines that meet at a corner, then type the chamfer size.",
+    "Chamfer sketch corners when the bevel must be part of the profile.",
+    "The lines must meet or nearly meet; parallel lines cannot be chamfered.",
+    "For the edges of a solid, use the Chamfer tool in the MODEL tab instead."
+  ],
+  "sketch.circle.*": [
+    "Click the points the circle needs, and type the diameter in the box.",
+    "Snap the centre to the origin or a point to give it a position right away.",
+    "Circles that overlap other curves split into several profiles: pick the right one when you extrude.",
+    "Circles stay in the sketch plane."
+  ],
+  "sketch.circle.three_tangent": [
+    "Click three curves; the circle touches all three.",
+    "Good for finding a circle that fits inside a triangle of lines.",
+    "Some sets of curves have several answers; click near where you want the circle.",
+    "It needs three curves that a single circle can touch."
+  ],
+  "sketch.circle.two_tangent": [
+    "Click two curves, then type the radius. The circle goes between your two clicks.",
+    "Use it for a round between two lines that should stay tangent.",
+    "If the radius is too small to reach both curves, there is no circle.",
+    "The tangent constraints are added for you."
+  ],
+  "sketch.conic": [
+    "Click the start, the end, then the apex; type Rho to shape it.",
+    "Rho 0.5 is a parabola; smaller is flatter, larger is fuller.",
+    "Rho must stay between 0 and 1.",
+    "A conic is one smooth curve; use it for soft shoulders and transitions."
+  ],
+  "sketch.constrainer": [
+    "Click one or two entities, then right-click: it applies the constraint they nearly have.",
+    "Fast way to make lines horizontal, parallel or touching without picking the constraint.",
+    "If two constraints are possible, it picks the closest. Check it is the one you meant.",
+    "It adds one constraint each time."
+  ],
+  "sketch.constraint.*": [
+    "Pick the sketch entities the constraint needs; it is applied as soon as they are picked.",
+    "Add geometric constraints first and dimensions last; the sketch then moves less when sizes change.",
+    "A red sketch that can't solve usually has two dimensions saying the same thing or near-duplicate points. Delete the last constraint you added.",
+    "Constraints work inside one sketch only."
+  ],
+  "sketch.constraint.coincident": [
+    "Pick a point, then a point or curve: they are joined.",
+    "Use it to close gaps so a profile becomes closed.",
+    "Joining two points that are already linked another way makes the sketch over-defined.",
+    "It works in the active sketch only."
+  ],
+  "sketch.constraint.equal": [
+    "Pick two lines, or two circles or arcs: they get the same length or radius.",
+    "Dimension one and make the others equal to it: then one number changes them all.",
+    "Do not mix lines with circles; equal compares the same kind.",
+    "It works in the active sketch only."
+  ],
+  "sketch.constraint.fix": [
+    "Pick points or curves to lock them where they are; pick them again to unlock.",
+    "Prefer dimensions to the origin: a fixed point does not follow design changes.",
+    "Too many fixed items stop the sketch from adjusting when you change a dimension.",
+    "Fixed items stay put until unfixed."
+  ],
+  "sketch.constraint.horizontal_vertical": [
+    "Pick a line, two points, or a point and a line. It becomes horizontal or vertical, whichever is closer.",
+    "Hold Shift to pick the middle of a line.",
+    "A line that is already set by other constraints may refuse; check for conflicts.",
+    "Horizontal and vertical follow the sketch's own axes, not the screen."
+  ],
+  "sketch.constraint.midpoint": [
+    "Pick a point and a line: the point goes to the middle of the line.",
+    "Two lines: the second is centred on the first.",
+    "Pick the point first, then the line.",
+    "It works in the active sketch only."
+  ],
+  "sketch.constraint.polygon": [
+    "Click the lines of a closed chain, then right-click: they become a regular polygon.",
+    "Draw the chain roughly first; fewer moves are needed.",
+    "The lines must form one closed chain.",
+    "All sides become equal with every corner on one circle."
+  ],
+  "sketch.constraint.symmetry": [
+    "Pick two points or curves, then the line they are symmetric about.",
+    "Draw half roughly, then make the halves symmetric about a centre line.",
+    "Pick the mirror line last.",
+    "It works in the active sketch only."
+  ],
+  "sketch.construction": [
+    "Click curves to switch them between normal and construction lines.",
+    "Use construction lines for helpers you constrain to, without making extra profiles.",
+    "Construction lines never make profiles; don't turn the outline into construction by accident.",
+    "It changes the line type only."
+  ],
+  "sketch.create": [
+    "Pick a plane or a flat face to sketch on. The view turns to face it.",
+    "Sketching on an origin plane or a construction plane keeps the sketch steady when the part changes.",
+    "A sketch on a face follows that face; deleting or changing the face can break it.",
+    "Sketches are flat. For curves in space use the 3D sketch tools."
+  ],
+  "sketch.dimension": [
+    "Pick one or two entities, place the dimension and type the value; Enter applies.",
+    "Type names and expressions, like width / 2, to tie sizes together.",
+    "A dimension on something already defined is refused or made a driven one. On symmetric parts check the highlighted edge before typing.",
+    "Click an existing dimension to edit it."
+  ],
+  "sketch.edit_text": [
+    "Click a letter of a sketch text to change its words, font or size.",
+    "Change text here instead of deleting it, so features built from it keep working.",
+    "Very thin fonts make weak profiles that can fail to extrude.",
+    "Text is outlines once extruded; it is not editable as letters on the solid."
+  ],
+  "sketch.ellipse": [
+    "Click the centre, the end of the major axis, then a point on the ellipse.",
+    "Add dimensions to both axes so it keeps its size.",
+    "Drawn the wrong way, the major axis may be shorter than the minor; check the dimensions.",
+    "An ellipse stays in the sketch plane."
+  ],
+  "sketch.extend": [
+    "Click a curve near the end you want to extend; it runs to the next curve.",
+    "Shift-click two curves to extend both to where they meet.",
+    "If nothing is in the way, the line goes only as far as the preview shows.",
+    "An arc grows along its circle and becomes a full circle if nothing stops it."
+  ],
+  "sketch.fillet": [
+    "Click two curves that meet, or a corner point, and type the radius.",
+    "Fillet sketch corners when the round must be part of the profile.",
+    "A radius longer than the shorter line cannot fit and is refused.",
+    "For the edges of a solid, use Fillet in the MODEL tab: it is easier to change later."
+  ],
+  "sketch.finish": [
+    "Closes the sketch and keeps everything you drew.",
+    "Check the sketch has the profiles you need before finishing: closed areas are shaded.",
+    "Open gaps stay open after finishing; Extrude will not find the profile.",
+    "You can edit the sketch again from the browser or History."
+  ],
+  "sketch.include_3d": [
+    "Click edges or vertices of the model to bring them into the sketch.",
+    "Use it to draw a 3D path along the model's edges.",
+    "Included geometry follows the model; changing the model changes it.",
+    "It brings edges as they are; for a flat outline use Project."
+  ],
+  "sketch.insert_dxf": [
+    "Choose a DXF file and click where it goes; set the scale and rotation.",
+    "Check the units: a DXF drawn in inches comes in 25.4 times too small if read as millimetres.",
+    "Drawings with tiny gaps or doubled lines don't make closed profiles. Clean them before extruding.",
+    "Blocks and text may come in as plain curves."
+  ],
+  "sketch.insert_svg": [
+    "Choose an SVG file and click where it goes; set the size.",
+    "Logos and shapes from drawing programs work well; convert text to paths there first.",
+    "Overlapping shapes make many small profiles. Join them in the drawing program first.",
+    "Only the outlines come in; colours and fills are ignored."
+  ],
+  "sketch.intersect": [
+    "Click faces or edges; the curves where they cross the sketch plane are added.",
+    "Use it to get a cross-section of the model in the sketch.",
+    "Faces that don't reach the sketch plane give nothing.",
+    "The curves follow the model as it changes."
+  ],
+  "sketch.intersection_curve": [
+    "Click two faces; the curve where they cross is added.",
+    "Use it as a path for Sweep along where two shapes meet.",
+    "Faces that do not cross give no curve.",
+    "The curve is a 3D curve in the sketch."
+  ],
+  "sketch.line": [
+    "Click points to draw a chain of lines; right-click or Esc to finish.",
+    "Type the length and angle in the boxes while you draw. Click the first point again to close the shape.",
+    "Watch the snap marks: an end that does not snap leaves a gap and the profile stays open.",
+    "Lines stay in the sketch plane."
+  ],
+  "sketch.line.midpoint": [
+    "Click the middle of the line, then one end.",
+    "Use it for lines centred on the origin or on a point.",
+    "Snap the first click to the point you want as the middle.",
+    "The midpoint constraint is added for you."
+  ],
+  "sketch.mirror": [
+    "Pick the curves to mirror, then the mirror line.",
+    "Draw half of a symmetric shape and mirror it, so both halves always match.",
+    "Pick a straight line as the mirror line; a centre line is ideal.",
+    "The copies stay linked to the originals by symmetry."
+  ],
+  "sketch.move": [
+    "Pick sketch entities and drag or type how far to move or turn them.",
+    "Turn on Copy to leave the originals in place.",
+    "Constraints on moved entities may pull them back. Remove those that block the move.",
+    "Only the active sketch's entities can be moved."
+  ],
+  "sketch.offset": [
+    "Pick a curve or chain and type the distance; a parallel copy is made.",
+    "Use it for walls and grooves of even thickness.",
+    "A distance larger than the tightest bend cannot offset inward; use a smaller one.",
+    "Offset copies stay linked to the original by the distance."
+  ],
+  "sketch.pattern.*": [
+    "Pick the curves to repeat, then set the count and spacing or angle.",
+    "The count includes the original.",
+    "Copies that overlap make many small profiles. Check before you extrude.",
+    "The copies stay linked to the original."
+  ],
+  "sketch.point": [
+    "Click to place a point.",
+    "Points are ideal centres for Hole: one hole per point.",
+    "Snap the point to geometry or dimension it, or it can drift.",
+    "A point is never part of a profile."
+  ],
+  "sketch.polygon.*": [
+    "Click the centre, then a corner or a side; type the number of sides.",
+    "Inscribed fits inside a circle, circumscribed fits around it: choose by which size you know.",
+    "Dimension the polygon's size or it changes when you drag a corner.",
+    "Between 3 and many sides; all sides stay equal."
+  ],
+  "sketch.project": [
+    "Click edges, faces, vertices, axes or other sketches' curves to project them onto the sketch.",
+    "Project the edges you draw against, so the sketch follows when the model changes.",
+    "Deleting or changing the projected geometry can break the link.",
+    "Projected curves are references; they are drawn in another colour."
+  ],
+  "sketch.project_to_surface": [
+    "Click curves of another sketch, right-click, then click the face to wrap them onto.",
+    "Use it for grooves and logos on curved faces.",
+    "Curves that miss the face give nothing; place the sketch above the face.",
+    "The curves are projected straight along the sketch's normal."
+  ],
+  "sketch.rectangle.*": [
+    "Click the corners, or the centre and a corner, as the status line shows.",
+    "Type width and height in the boxes while you draw.",
+    "Snap the first corner to the origin or a point so the rectangle has a position.",
+    "The sides stay horizontal and vertical, except the 3-point rectangle."
+  ],
+  "sketch.scale": [
+    "Pick entities, a base point and the factor.",
+    "Use it to resize a traced or imported shape before dimensioning it.",
+    "Dimensions on the entities can stop them scaling. Delete or change them first.",
+    "Only entities of the active sketch are scaled."
+  ],
+  "sketch.slot.*": [
+    "Click the ends or the centre as the status line shows, then the width.",
+    "Type the length and width in the boxes to set them exactly.",
+    "Arc slots need the arc and the width to fit; too wide a slot folds over.",
+    "The slot is one closed profile with rounded ends."
+  ],
+  "sketch.spline.*": [
+    "Click points along the curve; right-click to finish.",
+    "Use as few points as you can: fewer points give a smoother curve.",
+    "Sharp changes between points make wavy curves. Check with the curvature comb.",
+    "Splines are hard to dimension; use lines and arcs where exact sizes matter."
+  ],
+  "sketch.spun_profile": [
+    "Click a round body, then the axis line; its outline is drawn in the sketch.",
+    "Use it to copy the outline of a turned part for a new revolve.",
+    "The axis must be the body's real axis of revolution.",
+    "It works on round (turned) shapes."
+  ],
+  "sketch.text": [
+    "Click where the text starts, type it and choose the font and size.",
+    "Use a bold font for text that will be cut or raised: thin strokes fail first.",
+    "Letters that touch make one profile; leave spacing between them.",
+    "Text follows a straight line; it is not bent along curves."
+  ],
+  "sketch.transform": [
+    "Pick entities and set scale, turn and move in one step.",
+    "Use it to place an imported drawing in one go.",
+    "Constraints on the entities may block the change.",
+    "Only the active sketch's entities change."
+  ],
+  "sketch.trim": [
+    "Click the piece of a curve to remove, or drag across several pieces.",
+    "Trim overlapping lines so each profile is one clean closed area.",
+    "Trim removes the clicked piece up to the nearest crossings; check the preview before you click.",
+    "Constraints on the removed piece go with it."
+  ],
+  "solid.align": [
+    "Pick a point, face or plane on the bodies to move, then one where they should go.",
+    "Faces and planes also turn to meet, so the part lands flat against the other.",
+    "If it lands on the wrong side, use Flip.",
+    "Only the picked bodies move; joints are not created."
+  ],
+  "solid.boundary_fill": [
+    "Pick the tool bodies; then pick the cells (spaces inside some tools and outside the rest) to fill.",
+    "Use it to make a solid from the space enclosed by several bodies or surfaces.",
+    "A cell must be fully closed by the tools; a small gap means no cell.",
+    "Turn on remove tools to drop the tool bodies after filling."
+  ],
+  "solid.bounding_solid": [
+    "Makes a box around the chosen bodies, with a margin.",
+    "Use it to plan stock size for machining or the size of a package.",
+    "A box around all bodies includes helper bodies too; pick only the ones you need.",
+    "The box follows the world axes."
+  ],
+  "solid.chamfer": [
+    "Pick edges and set the distance; two distances or a distance and angle are in the type list.",
+    "Use Flip to swap which face the first distance is measured on.",
+    "A chamfer bigger than the faces beside the edge is refused. Inner corners fail most often; chamfer them in a separate step.",
+    "Corners where three chamfers meet are filled in for you."
+  ],
+  "solid.coil": [
+    "Set the diameter, two of turns, height and pitch, and the section size; place it on an axis.",
+    "Use it for springs and spirals. For real screw threads on a shaft use Thread.",
+    "Turns closer than the section size overlap and fail: make the pitch larger than the section.",
+    "The section is round or square, or one closed profile without holes from a sketch."
+  ],
+  "solid.combine": [
+    "Pick the target body, then the tool bodies; choose Join, Cut or Intersect.",
+    "Turn on Keep Tools to keep the cutting bodies for later use.",
+    "Faces that line up exactly or bodies touching only along an edge can fail; let them overlap a little.",
+    "The result keeps the target's name and component."
+  ],
+  "solid.cone": [
+    "Click a point on a face or type the base, then set the radius and height; a top radius makes a frustum.",
+    "Use a top radius of 0 for a pointed cone.",
+    "A negative height builds the other way.",
+    "For other round shapes, sketch the outline and revolve it."
+  ],
+  "solid.cylinder": [
+    "Click a point on a face, then set the diameter and height.",
+    "Use the edge distances to place it from the face's edges; it follows them when they move.",
+    "A zero or negative size is refused.",
+    "The axis is X, Y or Z, or square to the picked flat face."
+  ],
+  "solid.box": [
+    "Click a point on a face or use the origin, then set length, width and height.",
+    "Choose Join or Cut to add to or cut from the body under it.",
+    "Sizes must be greater than zero.",
+    "A box's sides follow the world axes or the picked face."
+  ],
+  "solid.sphere": [
+    "Click a point or use the origin, then set the diameter.",
+    "Cut with a sphere for round pockets and ball seats.",
+    "A zero or negative size is refused.",
+    "A sphere is one round face; split it to treat halves separately."
+  ],
+  "solid.torus": [
+    "Set the ring radius and the tube radius, then place it.",
+    "Use it for O-ring grooves: cut a torus into a shaft.",
+    "The tube radius must be smaller than the ring radius.",
+    "For other ring sections, sketch them and revolve."
+  ],
+  "solid.draft": [
+    "Pick the faces to tilt, then the neutral plane or edge they hinge on, and the angle.",
+    "Typical draft for moulding is 1 to 3 degrees; check with Draft Analysis afterwards.",
+    "Angle times depth must stay under half the narrowest wall or slot, or the faces meet and the draft fails. Draft before you add fillets.",
+    "Pick the neutral plane on the side the mould opens from. Drafting a rounded top changes its height."
+  ],
+  "solid.emboss": [
+    "Pick sketch profiles and the face; set the depth and choose emboss or deboss.",
+    "Use it for text and logos on flat or round faces.",
+    "Profiles past the face's edges fail. Some fonts and SVGs have bad outlines: try another font, or extrude the text and combine it.",
+    "Works on flat faces and full cylinders."
+  ],
+  "solid.extrude": [
+    "Pick a sketch profile or a flat face, drag the arrow or type the distance, then OK. Shortcut E.",
+    "The operation follows the side: into a body it cuts, outwards it joins. Pick it yourself when you need something else.",
+    "Check the arrow before OK: on offset or turned planes it often points the other way. A cut that does nothing has the body left out of its targets or doesn't reach material. Only closed profiles extrude; open curves need Thin.",
+    "Extrude goes straight along one direction. For curved paths use Sweep, for changing sections use Loft."
+  ],
+  "solid.fillet": [
+    "Pick the edges, type the radius and watch the preview, then OK. Shortcut F.",
+    "Radius Guidance tries radii on a copy and shows the largest that builds; Use Suggested takes it. Auto Recognize finds similar edges.",
+    "A radius larger than the faces beside the edge fails. Fillet a few edges at a time, and do fillets last, after shells, drafts and patterns. If tangent chain spreads into slots or holes, turn it off.",
+    "Corners where three or more edges meet, and imported outlines made of tiny segments, fail most often: try a slightly different radius or a second fillet step. There is no rule fillet or full round mode."
+  ],
+  "solid.hole": [
+    "Pick a point on a face, set the diameter and depth, then OK. Pick a sketch to drill at each of its points.",
+    "Choose counterbore or countersink for screw heads, or a tapped size. Save sizes you use often as presets.",
+    "Use the two edge distances to place the hole; a hole placed by eye does not follow the part when it changes.",
+    "Without a depth the hole goes through all. Threads in holes are cosmetic: they show but are not cut, so they will not print."
+  ],
+  "solid.loft": [
+    "Pick two or more profiles in order, from one end to the other; a point can end it in a tip.",
+    "Add one or two rails to control the shape between the sections.",
+    "Sections with different numbers of segments twist; match them or add a rail. Sections with different hole counts can't be lofted. A bumpy middle section makes Shell fail later.",
+    "Between 2 and 50 sections; rails do not work with sections that have holes."
+  ],
+  "solid.mirror": [
+    "Pick the bodies or features, then the mirror plane, and press OK.",
+    "Model half the part and mirror it, with Combine on to get one body.",
+    "If mirroring many features fails, mirror the whole body instead.",
+    "The mirror follows its plane, so moving the plane moves the copy."
+  ],
+  "solid.move": [
+    "Pick bodies and drag the arrows or type distances and angles. Press M on a face or edge for face and edge moves.",
+    "Turn on Copy to keep the original. Pick the pivot before rotating.",
+    "Move on a body is a step in the history; on a component it changes the position (capture it to keep it).",
+    "M on an edge works on straight edges between two flat faces only."
+  ],
+  "solid.offset_face": [
+    "Pick faces and type the distance; positive goes out of the body.",
+    "Use it on imported parts to make walls thicker or holes bigger.",
+    "A distance that goes through the part is refused. A value that ends almost on another face can fail; make it reach the face or stay clearly short of it.",
+    "The faces around must stretch to meet; that works best when they are flat or simple."
+  ],
+  "solid.pattern.circular": [
+    "Pick the features or bodies, the axis, the count and the total angle.",
+    "Pick a round face or edge as the axis so the pattern follows the part.",
+    "The count includes the original. Every copy must land on material; faces that line up exactly can flicker between working and failing.",
+    "Up to 1000 copies; a partial angle puts copies on both ends."
+  ],
+  "solid.pattern.path": [
+    "Pick the features or bodies, the path curves, and the count and spacing.",
+    "Use path orientation to turn the copies with the curve.",
+    "The path must be one chain of connected curves.",
+    "Copies past the end of the path are not made."
+  ],
+  "solid.pattern.rectangular": [
+    "Pick the features or bodies, a direction, the count and spacing; a second direction is optional.",
+    "Pick an edge for the direction so it follows the part.",
+    "The count includes the original. Every copy must land on the body; copies falling off the edge can make the whole pattern fail. Pattern one feature at a time if several fail together.",
+    "Up to 1000 copies in each direction; very large patterns are slow."
+  ],
+  "solid.pipe": [
+    "Pick path curves and set the diameter; set a wall to make it hollow.",
+    "Quickest way to model cables, tubes and wires.",
+    "Bends tighter than the pipe's radius fold over and fail.",
+    "The section is always round."
+  ],
+  "solid.press_pull": [
+    "Drag a face to push or pull it, or an edge to round it. The distance counts from where the face is now. Shortcut Q.",
+    "Positive adds material, negative cuts. On imported parts it is the quickest edit.",
+    "Large pulls on faces with curved neighbours can fail; use Offset Face for more control.",
+    "It is one step in the history and can be edited like any feature."
+  ],
+  "solid.remove": [
+    "Pick bodies to take out of the design from this point in the history on.",
+    "Use it for helper bodies, like a cutting tool you no longer need.",
+    "Features earlier in the history still see the body; move the marker to check.",
+    "Remove is not delete: the body comes back if you roll the history before it."
+  ],
+  "solid.replace_face": [
+    "Pick flat faces, then the plane or parallel face they should move onto.",
+    "Use it to make a face flush with another part or a construction plane.",
+    "The target must be parallel to the faces.",
+    "It works on flat faces only."
+  ],
+  "solid.revolve": [
+    "Pick a profile and an axis, set the angle (360 for a full turn), then OK.",
+    "Use a sketch line, model edge or round face as the axis; it follows changes.",
+    "The profile must sit on one side of the axis: revolve half the shape 360 degrees, not the whole shape 180. Touching the axis is fine.",
+    "On the XZ plane the sketch's up direction runs along world minus Z: check the preview."
+  ],
+  "solid.rib": [
+    "Pick open curves in a sketch, set the thickness, and the rib grows to the next face.",
+    "Draw the rib's top line only; the rib fills down to the part.",
+    "If the rib grows the wrong way, use Flip.",
+    "The curve ends must lie over material for the rib to reach it."
+  ],
+  "solid.scale": [
+    "Pick bodies and type the factor; per-axis factors stretch them.",
+    "Use it for shrink allowance or to fix an imported part's units (25.4 for inches).",
+    "Scaling unevenly turns circles into ellipses; holes stop being round.",
+    "Scaling is about the chosen origin; the body moves if the origin is far away."
+  ],
+  "solid.shell": [
+    "Pick the faces to remove and set the wall thickness. With no face picked, the body is hollowed inside.",
+    "Choose inside, outside or both. Turn on tangent chain to open the rounded faces next to the picked ones too.",
+    "The wall must be thinner than the smallest inside round: a 3 mm wall fails on a 2 mm fillet. Shell before small fillets and before splitting; if it still fails, remove small details, shell, then add them back.",
+    "One shell has one thickness; for different walls shell bodies separately and combine. A wall thicker than the part, or zero, is refused."
+  ],
+  "solid.split_body": [
+    "Pick the body, then a plane, a face of another body or a sketch line to cut with.",
+    "Split for multi-colour printing or for parts made separately.",
+    "The cutting surface must cross the whole body. Split late in the history: editing earlier sizes after a split can break the features after it.",
+    "A face of another body is extended to cut; a sketch line cuts along the sketch's normal."
+  ],
+  "solid.split_face": [
+    "Pick the faces, then a plane, a face or sketch curves to divide them with.",
+    "Use it to give part of a face its own draft, colour or offset.",
+    "The splitting tool must cross the face.",
+    "The body stays in one piece; only the face is divided."
+  ],
+  "solid.sweep": [
+    "Pick the profile, then the path curves in order, and press OK.",
+    "Start the path on the profile's plane, square to it, for the cleanest result.",
+    "The profile must be smaller than the tightest bend of the path, or the solid folds over. Start the profile at the start of the path, square to it. If a solid sweep fails, try Surface Sweep and close it.",
+    "Twist up to 4 turns; end scale from 0.01 to 100."
+  ],
+  "solid.thread": [
+    "Pick a round face; the size that fits is chosen. Change the size, length or hand, then OK.",
+    "Cosmetic threads only draw the thread and will not print. For a 3D printed screw or nut, turn on modeled.",
+    "A modeled thread is heavy: it can take seconds to minutes and slows every later step. Add it last.",
+    "Root and crest radii and tolerance classes are not modelled."
+  ],
+  "solid.web": [
+    "Pick open curves; each becomes a wall of the thickness you set.",
+    "Use it for grids of thin walls inside a box.",
+    "Walls that cross each other join.",
+    "Each curve must have material around it to grow into."
+  ],
+  "surface.*": [
+    "Pick the curves, edges or faces the tool needs, set its sizes, then OK.",
+    "Surfaces have no thickness. Stitch closed surfaces into a solid, or Thicken them.",
+    "Small gaps between surfaces stop them stitching; check the tolerance.",
+    "Surface bodies have no volume and no mass until they become solids."
+  ],
+  "surface.stitch": [
+    "Pick surface bodies to sew together; a closed set becomes a solid.",
+    "Raise the tolerance a little if small gaps stop the stitch.",
+    "Surfaces that overlap instead of meeting edge to edge do not stitch.",
+    "A large tolerance can close gaps that should stay open; keep it small."
+  ],
+  "surface.thicken": [
+    "Pick surfaces and set the thickness; negative goes against the normal.",
+    "Use symmetric to grow both sides evenly.",
+    "Thickness larger than the surface's tightest curve fails, and so do twisted lofts and bumpy splines. Thicken faces one at a time to find the bad one.",
+    "Use Join or Cut to merge the result with other bodies."
+  ],
+  "timeline.compute_all": [
+    "Rebuilds every feature in the history from the start.",
+    "Use it after big changes to see which features fail.",
+    "The first red feature is the real problem; later red ones usually follow from it. Fix the first one.",
+    "It does not change the design, only rebuilds it."
+  ],
+  "timeline.delete": [
+    "Deletes the selected features; a sketch takes the features built from it with it.",
+    "The window lists what else goes and what will fail, before anything changes.",
+    "Check that list: deleting early steps can break much of the model. Undo brings it back.",
+    "Deleted features are gone from the design; Undo is the only way back."
+  ],
+  "timeline.play": [
+    "Plays the history step by step from the marker to the end.",
+    "Use it to see how a design was built or to find where something went wrong.",
+    "Press Esc or the button again to stop.",
+    "It does not change the design."
+  ],
+  "timeline.timings": [
+    "Lists the slowest features in the history with how long each took.",
+    "Fix the slowest ones first: modeled threads, large patterns and complex fillets.",
+    "Times change from run to run; look at the big differences.",
+    "It measures; it does not change anything."
+  ],
+  "cam.toolpath": [
+    "Pick a flat face that faces up, choose Pocket, Profile or Engrave and the tool, and the path is previewed.",
+    "Save the G-code as .nc, .gcode, .ngc or .tap for your machine.",
+    "Pocket clears inside the face, Profile cuts round the outside through the part: pick the one you mean.",
+    "Simple 2.5D paths only. Always check the path in the machine's own software before cutting."
+  ],
+  "file.export_drawing": [
+    "Choose the sheet size (A4 to A1) and projection; front, top, right and iso views are laid out for you.",
+    "Let it choose a standard scale that fits, or type one and it checks that it fits.",
+    "First-angle is the default; switch to third-angle if your workshop uses it.",
+    "Overall dimensions only; the drawing is saved as PDF, SVG or DXF and does not follow later changes."
+  ],
+  "inspect.print_check": [
+    "Checks the bodies for 3D printing: overhangs, open meshes and thin walls.",
+    "It also tries six directions and lists them by overhang; use the best one before sending to the slicer.",
+    "Set your printer's minimum wall (default 0.8 mm) and overhang angle (default 45 degrees).",
+    "A check only; it does not fix the part. Wall thickness is sampled, so very small spots can be missed."
+  ],
+  "inspect.stress": [
+    "Pick the faces held still and the faces loaded, type the force in newtons, then run.",
+    "Use it to compare designs and find weak spots, not as a final proof of strength.",
+    "Give the body its real material first, or the safety factor is wrong.",
+    "A quick linear estimate on a voxel grid: no contact, no large bending, no fatigue."
+  ],
+  "sketch.fit_curves_to_section": [
+    "Click a mesh or solid body; where it crosses the sketch plane is fitted with lines and arcs.",
+    "Place the sketch plane through the part of a scan you want to rebuild, then dimension the fitted curves.",
+    "Noisy scans give many short pieces; clean up with Trim and constraints before extruding.",
+    "The curves are a copy: they don't follow the body if it changes."
+  ],
+  "sketch.isoparametric_curve": [
+    "Click a point on a face; a curve of the face's own grid is drawn through it. Hold Shift for the other direction.",
+    "Use it as a split line or a sweep path that follows the surface.",
+    "Pick on the face you mean: on a planar face the curve is a plain straight line.",
+    "The curve is linked to the face and follows it."
+  ]
+}

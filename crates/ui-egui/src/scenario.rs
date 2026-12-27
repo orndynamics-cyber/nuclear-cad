@@ -207,6 +207,9 @@ impl Harness {
         // The selection info panel is off, so clicks in the view's corner reach the model as
         // the scenarios expect; `selection_info` tests turn it on.
         h.app.preferences.selection_info = false;
+        // Tool tip cards stay away too, so the view's bottom-left corner takes the clicks as
+        // before; `tool_tips_tests` turns them on.
+        h.app.preferences.tool_tips = false;
         h.install();
         h.ctx.enable_accesskit();
         h.frames(3);

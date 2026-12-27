@@ -298,6 +298,7 @@ pub mod titlebar;
 pub mod tool_animation;
 pub mod tool_cursor;
 pub mod tool_modifiers;
+pub mod tool_tips;
 pub mod toolbar;
 pub mod toolbar_custom;
 pub mod tools;
@@ -2717,6 +2718,7 @@ impl SolveApp {
         // Before the dialog: a click on the view's OK or Cancel is for this frame's dialog.
         view_confirm::show(self, ui.ctx());
         dialogs::show(self, ui.ctx());
+        tool_tips::show(self, ui.ctx());
         input_shield::CadInput::block(self, ui, report_input);
         sketch_palette::show(self, ui.ctx());
         self.resolve_fit(ui.ctx());

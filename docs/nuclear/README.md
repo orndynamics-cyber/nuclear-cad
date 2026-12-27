@@ -15,6 +15,7 @@ upstream merges stay simple.
 | `save-system.md` | How saving, versions, autosave checkpoints and recovery work, with the two diagrams |
 | `interface.md`, `graphite-studio.md` | Look: themes, toolbar density, the Graphite Studio viewport |
 | `problems.md`, `making-tools.md` | Model Problems panel; the Manufacture tools (print check, drawing, CAM, stress) |
+| `tool-tips.md` | The floating card of how-to, tips, common problems and limits shown while a tool is open |
 | `updates.md` | One-click updates: signed manifest, release tool, rollback |
 | `expressions.md` | Relative edits in number fields (`/2`, `*3`, `+=`) |
 
