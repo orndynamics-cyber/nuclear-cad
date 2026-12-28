@@ -1,7 +1,7 @@
 //! Written help for the ribbon tooltips (#2758): two short sentences per command, shown under the
 //! tool name when the pointer rests on its button. The names stay as they are; the help is a
 //! separate message `help.<command id>` in the catalogs, so a tool without help keeps its plain
-//! tooltip. Text only for now; pictures and animations are a later step. A new toolbar command
+//! tooltip. The main modelling tools also show a small looping picture (`tool_animation`). A new toolbar command
 //! ships with its help: `every_toolbar_command_has_help_or_is_on_the_backlog` fails otherwise.
 
 use crate::i18n;
@@ -66,6 +66,10 @@ pub fn tooltip(response: egui::Response, command: &str, tip: String) -> egui::Re
         if let Some(help) = help {
             ui.add_space(2.0);
             ui.label(egui::RichText::new(help).weak());
+        }
+        if crate::tool_animation::has(command) {
+            ui.add_space(4.0);
+            crate::tool_animation::show(ui, command);
         }
     })
 }
@@ -183,6 +187,7 @@ mod tests {
         "library.inspect",
         "material.properties.validate",
         "mesh.convert",
+        "mesh.repair",
         "motion.study",
         "motion.trace",
         "occurrence.ground",

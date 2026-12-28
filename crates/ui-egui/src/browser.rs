@@ -2002,7 +2002,7 @@ pub fn canvas_items(app: &SolveApp, id: u64) -> Vec<Item> {
     vec![
         Item::action("ui.editCanvas", "Edit Canvas", "canvas").with(json!({ "canvas": id })),
         Item::action("ui.calibrateCanvas", "Calibrate", "measure").with(json!({ "canvas": id })),
-        Item::action("canvas.to_sketch", "Canvas to Sketch", "canvas").with(json!({ "canvas": id })),
+        Item::action("ui.traceCanvas", "Canvas to Sketch", "canvas").with(json!({ "canvas": id })),
         Item::sep(),
         Item::action("ui.delete", "Delete", "delete").with(json!({ "canvases": [id] })),
         Item::action("ui.rename", "Rename", "rename").with(json!({ "canvas": id })),
@@ -2011,31 +2011,57 @@ pub fn canvas_items(app: &SolveApp, id: u64) -> Vec<Item> {
     ]
 }
 
-/// Editing a canvas (position, size, angle, opacity, flip) or calibrating it (two points on
-/// the image and their true distance). Live edits of one opening are one undo step.
+/// Editing a canvas (position, size, angle, opacity, flip; the viewport shows arrows to move,
+/// turn and scale it), calibrating it (two points clicked on the image and their true
+/// distance) or tracing it into a sketch (Canvas to Sketch, with a live preview). Live edits
+/// of one opening are one undo step.
 #[derive(Clone, Debug)]
 pub struct CanvasPanel {
     pub canvas: u64,
     pub calibrate: bool,
+    /// Canvas to Sketch: its choices while the card is open.
+    pub trace: Option<crate::browser_canvas::TraceChoices>,
     /// Undo depth when the panel opened.
     pub(crate) depth: usize,
-    pub a: [f64; 2],
-    pub b: [f64; 2],
+    /// Calibration: the points clicked on the image (canvas plane), in order.
+    pub a: Option<[f64; 2]>,
+    pub b: Option<[f64; 2]>,
+    /// Calibration: the true distance between them.
     pub distance: f64,
+    /// The canvas when a handle drag began: centre, width, angle (radians).
+    pub(crate) drag0: Option<([f64; 2], f64, f64)>,
+    /// Calibration: the point being dragged (0 for A, 1 for B).
+    pub(crate) point_drag: Option<usize>,
+    /// Calibration: the distance field takes the keyboard (the second point is in).
+    pub(crate) focus: bool,
 }
 
 impl CanvasPanel {
     pub fn new(app: &SolveApp, canvas: u64, calibrate: bool) -> Self {
-        // Calibration starts from the image's left and right edge midpoints.
-        let (a, b, d) = app
-            .session
-            .doc
-            .canvases
-            .iter()
-            .find(|c| c.id == canvas)
-            .map(|c| ([c.center.x - c.width / 2.0, c.center.y], [c.center.x + c.width / 2.0, c.center.y], c.width))
-            .unwrap_or(([0.0, 0.0], [100.0, 0.0], 100.0));
-        CanvasPanel { canvas, calibrate, depth: app.session.undo.len(), a, b, distance: d }
+        // Calibration starts with no points: they are clicked on the image.
+        let d = app.session.doc.canvases.iter().find(|c| c.id == canvas).map_or(100.0, |c| c.width);
+        CanvasPanel {
+            canvas,
+            calibrate,
+            trace: None,
+            depth: app.session.undo.len(),
+            a: None,
+            b: None,
+            distance: d,
+            drag0: None,
+            point_drag: None,
+            focus: false,
+        }
+    }
+
+    /// Canvas to Sketch's card for this canvas.
+    pub fn tracing(app: &SolveApp, canvas: u64) -> Self {
+        CanvasPanel { trace: Some(crate::browser_canvas::TraceChoices::default()), ..CanvasPanel::new(app, canvas, false) }
+    }
+
+    /// Editing (not calibrating or tracing): the viewport shows the move/turn/scale arrows.
+    pub fn editing(&self) -> bool {
+        !self.calibrate && self.trace.is_none()
     }
 }
 
@@ -2852,6 +2878,8 @@ pub(crate) fn occurrence_triad(app: &mut SolveApp, ui: &mut egui::Ui, painter: &
                 *slot = a0.get(axis).copied().unwrap_or(0.0) + angle.to_degrees();
             }
         }
+        // An occurrence's triad has no scale arrows.
+        Change::Scale(_) => {}
     }
     if g.done {
         m.drag0 = None;
@@ -2986,6 +3014,43 @@ pub(crate) fn occurrence_origin(app: &SolveApp, occurrence: u64) -> Option<solid
     let parent = app.session.doc.component_transform(o.parent);
     let own = app.session.pending_moves.get(&occurrence).copied().unwrap_or(o.transform);
     Some(solidcraft_engine::doc::apply_point(&solidcraft_engine::doc::mat_mul(&parent, &own), solidcraft_engine::geom::Vec3::ZERO))
+}
+
+/// The middle of the box round an occurrence's bodies, its subcomponents' included, where they
+/// stand in the world: what a component's move turns about, so a component of several parts
+/// turns about its middle, not about an origin that may lie far from them. `None` when it has no
+/// shown body. Without a `path`, the first placement of the occurrence from the root.
+pub(crate) fn occurrence_centre(app: &SolveApp, occurrence: u64, path: &[u64]) -> Option<solidcraft_engine::geom::Vec3> {
+    let path = if path.is_empty() { occurrence_root_path(app, occurrence)? } else { path.to_vec() };
+    let names = app.session.occurrence_bodies(&path, true).ok()?;
+    let world = app.session.world_state();
+    let mut b = solidcraft_engine::geom::Aabb3::EMPTY;
+    for name in names.iter() {
+        if let Some(body) = world.body(name) {
+            let x = body.mesh_bounds();
+            if !x.is_empty() {
+                b = b.union(&x);
+            }
+        }
+    }
+    (!b.is_empty() && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].iter().all(|v| v.is_finite())).then(|| (b.min + b.max) * 0.5)
+}
+
+/// The path from the root to an occurrence, by its parents (the first placement of each).
+fn occurrence_root_path(app: &SolveApp, occurrence: u64) -> Option<Vec<u64>> {
+    let occurrences = &app.session.doc.occurrences;
+    let mut path = vec![occurrence];
+    let mut parent = occurrences.iter().find(|o| o.id == occurrence)?.parent;
+    while parent != 0 {
+        let up = occurrences.iter().find(|o| o.component == parent)?;
+        if path.contains(&up.id) || path.len() > 64 {
+            return None;
+        }
+        path.push(up.id);
+        parent = up.parent;
+    }
+    path.reverse();
+    Some(path)
 }
 
 /// The names the Bodies folder lists at the top level, for tests.

@@ -81,6 +81,20 @@ pub(super) fn interface(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
                 let check = setting::subtle_toolbar(app, ui);
                 crate::scenario::publish_target("prefs:subtle_toolbar", check.rect);
             });
+            // The floating tool tips, and unfolding every tool's card again.
+            ui_kit::row(ui, "", |ui| {
+                let check = setting::tool_tips(app, ui);
+                crate::scenario::publish_target("prefs:tool_tips", check.rect);
+            });
+            if app.preferences.tool_tips && !app.preferences.tool_tips_seen.is_empty() {
+                ui_kit::row(ui, "", |ui| {
+                    let again = ui_kit::button(ui, app.tr("prefs.tool_tips_again"), ui_kit::Button::Normal);
+                    crate::scenario::publish_target("prefs:tool_tips_again", again.rect);
+                    if again.clicked() {
+                        app.preferences.tool_tips_seen.clear();
+                    }
+                });
+            }
             // Theme, density and the view's background back to Nuclear's; nothing else changes.
             ui_kit::row(ui, "", |ui| {
                 let restore = ui_kit::button(ui, app.tr("prefs.restore_appearance"), ui_kit::Button::Normal)

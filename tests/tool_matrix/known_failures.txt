@@ -1,0 +1,2 @@
+# Tool matrix cases that fail today (crates/engine/src/tool_matrix_tests.rs), with the reason.
+# Fix one, then take it off this list. Regenerate with TOOL_MATRIX_BLESS=1.

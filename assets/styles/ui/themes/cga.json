@@ -135,6 +135,7 @@
     "sel_face": "#ffff55",
     "sel_profile": "#ffff55",
     "sel_profile_edge": "#ffff55",
+    "sel_suggest": "#55ffff",
     "sel_vertex": "#ffff55",
     "selected_bg": "#ff55ff",
     "selected_ink": "#000000",

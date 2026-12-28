@@ -31,7 +31,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .params("family? → families (name, standard, basis: standard|generic, range, drives, details, sizes, lengths) and, with family, each size's dimensions (mm)"),
     CommandSpec::new("parts.fastener", "Insert Fastener", insert).at("SOLID", "INSERT").icon("fastener").params(
-        "the Insert Part dialog's command (same as parts.insert): family, size, length?, drive?, detail?, at?|point?+direction?, entrance?, flip?, offset?, washer?, name?",
+        "the Insert Part dialog's command (same as parts.insert): family, size, length?, drive?, detail?, at?+circle?|point?+direction?, entrance?, flip?, offset?, washer?, name?",
     ),
     CommandSpec::new("parts.insert", "Insert Part", insert).icon("fastener").params(
         "family (parts.library lists them: socket_head_cap_screw, socket_head_cap_screw_inch, button_head_screw, countersunk_socket_screw, countersunk_screw, \
@@ -39,6 +39,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          length? (mm; default a standard length near 2.5 d); drive?: hex_socket|phillips|slotted|torx (only the family's own; default its first); \
          detail?: simple|standard|modeled (default standard: recess, chamfers, cosmetic thread; modeled cuts the thread); \
          at?: [x,y,z] on a hole's rim or wall (the part seats on what is at the hole's entrance: its face, a counterbore's shoulder or a countersink, with a rigid joint) or on a planar face (at that point); \
+         circle?: {center, axis, radius} (the round edge picked: the part goes on its axis, also where the hole's wall is not a cylinder); \
          entrance?: auto|other|[x,y,z] (which open end of a through hole; default auto, the end nearest `at`); flip?: bool (turn the part over on its seat); \
          offset?: mm along the seat's normal (default 0; a set screw's depth below the entrance); washer?: bool (an ISO 7089 washer under a flat bearing head, in the seating stack); \
          | point?: [x,y,z] with direction?: [x,y,z] (no joint); name?. The reply's `fit` lists what the dimensions say; an aligned axis is not a checked fit",
@@ -458,7 +459,7 @@ fn build_screw(s: &mut Session, sc: &Screw) -> Result<Detail> {
         let length = sc.thread_len.map(|b| (b - tip_room).max(sc.d * 0.5));
         let at = Vec3::new(sc.d / 2.0, 0.0, z);
         if sc.detail == Detail::Modeled {
-            if thread(s, &sc.thread, at, length, true).is_ok() {
+            if modeled_shank(s, sc, at).is_ok() {
                 return Ok(Detail::Modeled);
             }
             thread(s, &sc.thread, at, length, false)?;
@@ -467,6 +468,44 @@ fn build_screw(s: &mut Session, sc: &Screw) -> Result<Detail> {
         thread(s, &sc.thread, at, length, false)?;
     }
     Ok(sc.detail)
+}
+
+/// The modeled thread of a screw, cut into its threaded length alone: the screw is split where
+/// the thread ends, the thread is cut into the lower piece (a plain shank: a cylinder and its
+/// tip), and the two stay two bodies of the part. The thread's helical walls are cut faceted,
+/// finely; cut into the whole screw that faceting took in the head too (its dome, its recess),
+/// which made a modeled screw take minutes. A plain shank takes seconds.
+fn modeled_shank(s: &mut Session, sc: &Screw, at: Vec3) -> Result<()> {
+    let names = |s: &Session| -> Vec<String> { s.model.state().bodies.iter().map(|b| b.name.clone()).collect() };
+    let before = names(s);
+    let [screw] = before.as_slice() else { return Err(bad("parts.insert", "a modeled thread needs the screw as one body")) };
+    // Where the thread ends: its length from the tip, or (fully threaded) a little under the head.
+    let top = match sc.thread_len {
+        // Just inside the thread's end: where a reduced shank begins there is a step, and a split
+        // in the step's own plane leaves no cylinder below it to thread.
+        Some(b) if b < sc.len - 0.3 * sc.d => -sc.len + b - 0.05 * sc.d,
+        _ => -0.3 * sc.d.min(sc.len / 3.0),
+    };
+    if !(top > -sc.len + 0.5 * sc.d) || at.z >= top {
+        return Err(bad("parts.insert", "the screw is too short for a modeled thread"));
+    }
+    run(s, "solid.split_body", json!({"body": screw, "plane": {"origin": [0, 0, top], "normal": [0, 0, 1]}}))?;
+    let pieces: Vec<(String, f64)> = s.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds().min.z)).collect();
+    let (Some(lower), Some(upper)) = (
+        pieces.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0.clone()),
+        pieces.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0.clone()),
+    ) else {
+        return Err(bad("parts.insert", "splitting the screw for its thread failed"));
+    };
+    if lower == upper {
+        return Err(bad("parts.insert", "splitting the screw for its thread failed"));
+    }
+    thread(s, &sc.thread, at, None, true)?;
+    // The head and the threaded shank stay two bodies of the part, meeting on the split plane:
+    // joining a faceted thread to the head is again a faceted boolean through the head, which
+    // took more than ten minutes. The part is one component, listed and moved as one.
+    let _ = upper;
+    Ok(())
 }
 
 /// The drive recess, cut down from the head's top at `top`.
@@ -484,18 +523,18 @@ fn cut_recess(s: &mut Session, recess: Recess, top: f64, head: Head) -> Result<(
             // can leave faces the kernel cannot tell apart on the larger heads).
             let (h, w) = (m / 2.0, b / 2.0);
             let cross = vec![[h, -w], [h, w], [w, w], [w, h], [-w, h], [-w, w], [-h, w], [-h, -w], [-w, -w], [-w, -h], [w, -h], [w, -w]];
+            // The cone first, then the wings (cut the other way round, the cone met the wings' flat
+            // walls and took seconds). The cone as a frustum from just above the top: a pointed cone starting in the top's
+            // own plane makes the kernel fail and fall back to a slow cut (13 s for an M5 pan head).
+            shrinking(s, |s, f| {
+                let (r, d) = (0.32 * m * f, t * f);
+                revolve(s, &[(0.0, top + 0.05), (r + 0.05 * r, top + 0.05), (0.12 * r, top - d), (0.0, top - d)], "cut").map(|()| Value::Null)
+            })?;
             run(s, "sketch.create", json!({"plane": "XY", "offset": format!("{top} mm")}))?;
             run(s, "sketch.line", json!({"points": cross, "closed": true}))?;
             fix_all(s)?;
             run(s, "sketch.finish", json!({}))?;
             extrude_to(s, top, top - 0.6 * t, "cut")?;
-            shrinking(s, |s, f| {
-                run(
-                    s,
-                    "solid.cone",
-                    json!({"radius": format!("{} mm", 0.32 * m * f), "height": format!("{} mm", t * f), "base": [0, 0, top], "axis": [0, 0, -1], "operation": "cut"}),
-                )
-            })?;
         }
         Recess::Torx { a, t, .. } => {
             run(s, "sketch.create", json!({"plane": "XY", "offset": format!("{top} mm")}))?;
@@ -707,6 +746,8 @@ fn build_param(p: &Value, cmd: &str) -> Result<Build> {
 /// Where and how a part goes: the parameters of `parts.insert` read once.
 struct Placement {
     at: Vec3,
+    /// The round edge picked (its centre, normal and radius), when one was.
+    circle: Option<seat::Circle>,
     entrance: Entrance,
     flip: bool,
     offset: f64,
@@ -732,7 +773,19 @@ fn placement(s: &Session, p: &Value, cmd: &str) -> Result<Option<Placement>> {
             .filter(|v| v.is_finite() && v.abs() <= 2000.0)
             .ok_or_else(|| bad(cmd, "`offset` must be a distance (a number in mm, or a length such as \"2 mm\")"))?,
     };
-    Ok(Some(Placement { at, entrance, flip: bool_(p, "flip").unwrap_or(false), offset, washer: bool_(p, "washer").unwrap_or(false) }))
+    let circle = match p.get("circle") {
+        None | Some(Value::Null) => None,
+        Some(c) => {
+            let center = c.get("center").and_then(vec3);
+            let axis = c.get("axis").and_then(vec3).and_then(|a| a.normalized());
+            let radius = c.get("radius").and_then(Value::as_f64).filter(|r| r.is_finite() && *r > 0.0 && *r < 1e5);
+            match (center, axis, radius) {
+                (Some(center), Some(axis), Some(radius)) => Some(seat::Circle { center, axis, radius }),
+                _ => return Err(bad(cmd, "`circle` is {center: [x, y, z], axis: [x, y, z], radius} (the round edge picked)")),
+            }
+        }
+    };
+    Ok(Some(Placement { at, circle, entrance, flip: bool_(p, "flip").unwrap_or(false), offset, washer: bool_(p, "washer").unwrap_or(false) }))
 }
 
 /// The seat and the frame for a part placed at a hole or face, with the fit notes.
@@ -740,7 +793,7 @@ fn seat_part(s: &Session, family: &str, size: &str, sh: &Shape, pl: &Placement) 
     let cmd = "parts.insert (Insert Fastener)";
     let st = s.world_state();
     let hardware = |b: &solidcraft_doc::ModelBody| s.doc.parts.contains_key(&s.doc.model_body_component(b));
-    let found = seat::find(&st, pl.at, pl.entrance, &hardware).map_err(|e| bad(cmd, e))?;
+    let found = seat::find(&st, pl.at, pl.circle, pl.entrance, &hardware).map_err(|e| bad(cmd, e))?;
     let screw = match sh {
         Shape::Screw(sc) => Some(sc),
         _ => None,
@@ -1257,6 +1310,65 @@ mod tests {
         assert_eq!(f["seat"], "plain", "{f}");
         let (lo, hi) = bbox(&s, "SHCS M6x20");
         assert!(near(lo.z, -6.0) && near(hi.z, 20.0), "{lo:?} {hi:?}");
+    }
+
+    /// A pick on a hole's rim lands on the drawn facets, a little inside the true edge, and
+    /// anywhere along it; the round edge's circle may come with it. Each way the screw stands on
+    /// the hole's axis, never where the pick landed.
+    #[test]
+    fn a_rim_pick_centres_the_screw_on_the_hole() {
+        let hole = json!({"position": [20, 15, 10], "diameter": 6.4});
+        let d = std::f64::consts::FRAC_1_SQRT_2 * 3.2;
+        let picks = [
+            (json!([20.0 + 3.2 * 0.98, 15.0, 10.0]), false),
+            (json!([20.0 + d * 0.99, 15.0 + d * 0.99, 10.0]), false),
+            (json!([20.0, 15.0 - 3.2 * 0.985, 9.0]), false),
+            (json!([20.0, 11.8, 10.0]), true),
+            (json!([20.0 - d, 15.0 + d, 10.0]), true),
+        ];
+        for (at, circle) in picks {
+            let mut s = plate(hole.clone());
+            let mut p = json!({"family": "socket_head_cap_screw", "size": "M6", "length": 20, "at": at});
+            if circle {
+                p["circle"] = json!({"center": [20, 15, 10], "axis": [0, 0, 1], "radius": 3.2});
+            }
+            let f = run(&mut s, "parts.fit", p);
+            assert_eq!(f["seat"], "plain", "{at} {f}");
+            let o = &f["origin"];
+            assert!(
+                near(o[0].as_f64().unwrap_or(0.0), 20.0) && near(o[1].as_f64().unwrap_or(0.0), 15.0) && near(o[2].as_f64().unwrap_or(0.0), 10.0),
+                "{at} {f}"
+            );
+        }
+    }
+
+    /// A hole in an imported mesh has no cylinder the kernel knows: its rim, picked, still puts the
+    /// screw on the hole's axis (the rim is read from the facets), and the other entrance works.
+    #[test]
+    fn a_hole_in_a_mesh_centres_the_screw() {
+        let dir = std::env::temp_dir().join(format!("nuclear-mesh-hole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("plate.stl");
+        let mut src = plate(json!({"position": [20, 15, 10], "diameter": 6.4}));
+        run(&mut src, "file.export", json!({"path": stl.to_string_lossy()}));
+        let mut s = Session::default();
+        run(&mut s, "file.insert_mesh", json!({"path": stl.to_string_lossy()}));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.world_state().bodies.iter().any(|b| b.body.is_mesh()));
+        let close = |a: &Value, b: f64| (a.as_f64().unwrap_or(f64::NAN) - b).abs() < 0.05;
+        // The pick on a facet's edge at the rim, between two of the rim's points.
+        let f = run(&mut s, "parts.fit", json!({"family": "socket_head_cap_screw", "size": "M6", "length": 20, "at": [23.19, 15.05, 10]}));
+        assert!(close(&f["origin"][0], 20.0) && close(&f["origin"][1], 15.0) && close(&f["origin"][2], 10.0), "{f}");
+        assert!(close(&f["z"][2], 1.0) && close(&f["hole_diameter"], 6.4), "{f}");
+        // The round edge given: the same; the other entrance is the plate's bottom.
+        let f = run(
+            &mut s,
+            "parts.fit",
+            json!({"family": "socket_head_cap_screw", "size": "M6", "length": 20, "at": [23.2, 15, 10], "entrance": "other",
+                   "circle": {"center": [20, 15, 10], "axis": [0, 0, -1], "radius": 3.2}}),
+        );
+        assert!(close(&f["origin"][0], 20.0) && close(&f["origin"][1], 15.0) && close(&f["origin"][2], 0.0) && close(&f["z"][2], -1.0), "{f}");
     }
 
     /// Flip turns the screw round on its seat; the axial offset lifts it off the seat; both are

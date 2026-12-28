@@ -25,6 +25,19 @@
   }
  },
  {
+  "call": "engine.execute",
+  "params": {
+   "command": "canvas.edit",
+   "params": {
+    "canvas": 1,
+    "center": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
   "call": "ui.menu",
   "params": {
    "x": 100,
@@ -42,8 +55,25 @@
   }
  },
  {
-  "widget": "100.00 mm",
-  "near": "Distance"
+  "note": "Calibrate like Fusion: click two points on the image (they snap to the edge middles), then type their true distance: the field already has the keyboard"
+ },
+ {
+  "click": {
+   "world": [
+    -50.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ {
+  "click": {
+   "world": [
+    50.0,
+    0.0,
+    0.0
+   ]
+  }
  },
  {
   "key": "A",

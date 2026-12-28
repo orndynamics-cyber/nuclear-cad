@@ -955,6 +955,9 @@ preference_settings! {
     /// A small dot at every vertex wherever edges are drawn (#7834). Off by default: the viewport
     /// draws edges only, as it always has.
     vertex_markers: bool = false => check("Vertex markers", "Show a small dot at every vertex wherever edges are drawn");
+    /// Mesh bodies (Insert Mesh) show their triangles as thin lines where they are not too
+    /// small on screen (`mesh_wire`). Off: only their open sides and creases, as before.
+    mesh_triangles: bool = true, PAGE_GRAPHICS => check_id("settings.mesh_triangles");
     /// How finely the viewport tessellates curved faces and edges: `coarse`, `normal`, `fine` or
     /// `ultra` (#1287). Only the display plan the viewport draws; never the design or exports.
     display_quality: String = "normal".into(), PAGE_GRAPHICS;
@@ -996,6 +999,9 @@ preference_settings! {
     /// a double-click in the browser activates every component and one in the view does nothing,
     /// as before.
     double_click_components: bool = true, PAGE_DESIGN => check_id("settings.double_click_components");
+    /// A mesh body with holes, overfull or flipped sides is offered a repair (`mesh_health`).
+    /// Off: no offer; Repair Mesh is still in the SURFACE tab.
+    mesh_health_offer: bool = true, PAGE_DESIGN => check_id("settings.mesh_health_offer");
     /// Reopen the saved designs that were open when the app was last closed (#5542).
     reopen_designs: bool = true, PAGE_GENERAL;
     /// Those designs' files, in tab order, as the last quit left them.
@@ -1007,6 +1013,10 @@ preference_settings! {
     storage_folder: String = String::new();
     /// Ordinary versions Save keeps of each design (0: all); protected versions are kept besides.
     versions_keep: u32 = 20, PAGE_GENERAL;
+    /// Besides the interval, write a recovery checkpoint once this many changes are unsaved in
+    /// it and the user pauses (`recovery_ui::IDLE_BEFORE_CHECKPOINT`); 0: only the interval, as
+    /// before. Spec §6: a crash then loses at most a few changes, not minutes of work.
+    autosave_after_changes: u32 = 10, PAGE_GENERAL;
     /// The largest STEP or import file opened, in MB (#4086): from the default (512) up to 16 GB.
     /// `--max-file-size` overrides it for one run. The browser keeps the default.
     max_step_file_mb: u64 = DEFAULT_STEP_MB, PAGE_GENERAL;
@@ -1091,6 +1101,11 @@ preference_settings! {
     /// The Getting Started card (five first steps) was finished or skipped: it shows once, on
     /// the first design opened, and does not come back.
     tour_done: bool = false, PAGE_INTERFACE;
+    /// While a tool is open, a small card in the view's corner with how to use it, a tip, the
+    /// usual problems and its limits (`tool_tips`). Off: no cards, as before.
+    tool_tips: bool = true, PAGE_INTERFACE => check_id("prefs.tool_tips");
+    /// How many times each tool's card has opened: unfolded the first few times, then folded.
+    tool_tips_seen: std::collections::BTreeMap<String, u32> = Default::default(), PAGE_INTERFACE;
     /// Put the feature history to the left of the browser instead of below the viewport.
     timeline_left: bool = false, PAGE_INTERFACE;
     /// Measured outer width; the contents react to this width without a names mode.
@@ -1324,6 +1339,10 @@ preference_settings! {
     sketch_conflict_colour: bool = true, PAGE_SKETCH => check_id("prefs.sketch_conflict_colour");
     /// Drive Joints shows the moved parts' old place as a ghost (its Show ghost box, #5905).
     drive_joints_ghost: bool = true, PAGE_DESIGN;
+    /// Moving a component (M, or Move/Copy in its menu) turns it about the middle of all its
+    /// bodies, its subcomponents' included, where they stand. Off: about the component's own
+    /// origin, as before.
+    occurrence_move_about_centre: bool = true, PAGE_DESIGN => check_id("prefs.occurrence_move_about_centre");
     /// Plugin ids turned off (Preferences › Plugins). An installed plugin whose id is absent is on.
     disabled_plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new(), PAGE_PLUGINS;
 }

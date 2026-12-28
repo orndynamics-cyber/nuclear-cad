@@ -39,6 +39,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::scenario::publish_handle("prefs:selection_info", info.rect.center());
         let esc = setting::sketch_double_escape_finishes(app, ui);
         crate::scenario::publish_handle("prefs:sketch_double_escape_finishes", esc.rect.center());
+        let centre = setting::occurrence_move_about_centre(app, ui);
+        crate::scenario::publish_handle("prefs:occurrence_move_about_centre", centre.rect.center());
     });
     ui_kit::settings_section(ui, "orientation", app.tr("prefs.orientation"), |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -110,6 +112,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     ui_kit::settings_section(ui, "linked_designs", app.tr("prefs.linked_designs"), |ui| {
         setting::update_changed_links(app, ui);
         setting::double_click_components(app, ui);
+        setting::mesh_health_offer(app, ui);
     });
     // Where the files a design names may be: never a network location the user hasn't allowed.
     ui_kit::settings_section(ui, "network_locations", app.tr("prefs.network_locations_section"), |ui| {

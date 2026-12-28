@@ -132,7 +132,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("solid.shell", "Shell", shell)
         .at("SOLID", "MODIFY")
         .icon("shell")
-        .params("faces: [[x,y,z] points on the faces to remove, or face names from model.faces]; thickness: expr; direction?: inside|outside|both; tangent_chain?: bool (also open faces joined smoothly to the picked ones); body?"),
+        .params("faces: [[x,y,z] points on the faces to remove, or face names from model.faces]; thickness: expr; direction?: inside|outside|both; tangent_chain?: bool (also open faces joined smoothly to the picked ones); body? (with no faces: hollow the whole body, a closed cavity inside)"),
     CommandSpec::new("solid.draft", "Draft", draft)
         .at("SOLID", "MODIFY")
         .icon("draft")
@@ -916,7 +916,26 @@ fn extrude(s: &mut Session, p: &Value) -> Result<Value> {
         targets: targets.into_iter().map(BodyName).collect(),
         thin,
     };
-    add_feature(s, &p, kind)
+    let out = add_feature(s, &p, kind)?;
+    into_new_component(s, &p, out)
+}
+
+/// Fusion's "New Component" operation (`operation: new_component`, or `new_component: true`
+/// with `new`): the feature makes new bodies as `new` does, and they go into a component of
+/// their own, named `component_name` or after the first body.
+fn into_new_component(s: &mut Session, p: &Value, mut out: Value) -> Result<Value> {
+    let asked = bool_(p, "new_component").unwrap_or(false)
+        || str_(p, "operation").is_some_and(|o| o.to_ascii_lowercase().replace([' ', '_', '-'], "") == "newcomponent");
+    if !asked {
+        return Ok(out);
+    }
+    let made: Vec<String> = out["created_bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let Some(first) = made.first() else { return Ok(out) };
+    let name = str_(p, "component_name").map(str::to_string).unwrap_or_else(|| first.clone());
+    let c = s.execute("component.create", &json!({"name": name, "activate": false}))?;
+    super::component::transfer_constructor_result(s, &json!({"bodies": made, "component": c["component"]}))?;
+    out["component"] = c["component"].clone();
+    Ok(out)
 }
 
 /// The bodies a cut or intersect from a profile on a body's face takes part in when it names
@@ -1271,7 +1290,8 @@ fn revolve(s: &mut Session, p: &Value) -> Result<Value> {
         convention,
         to: to.map(FacePick),
     };
-    add_feature(s, &p, kind)
+    let out = add_feature(s, &p, kind)?;
+    into_new_component(s, &p, out)
 }
 
 /// A revolve axis of `sketch` from its parameter: a sketch line id, the sketch's x or y axis, a
@@ -2720,7 +2740,9 @@ fn face_points(s: &Session, p: &Value, cmd: &str) -> Result<Vec<Vec3>> {
 
 fn shell(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "solid.shell";
-    let faces = face_points(s, p, cmd)?;
+    // No faces to open, with the body named: hollow the whole body (a closed cavity inside).
+    let hollow = str_(p, "body").is_some() && p.get("faces").is_none_or(|f| f.as_array().is_some_and(Vec::is_empty));
+    let faces = if hollow { Vec::new() } else { face_points(s, p, cmd)? };
     let thickness = req_expr(cmd, p, "thickness")?;
     check_expr(s, &thickness, Kind::Length, cmd, "thickness")?;
     let direction = str_(p, "direction").map(str::to_ascii_lowercase).unwrap_or_default();

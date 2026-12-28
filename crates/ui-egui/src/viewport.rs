@@ -85,6 +85,10 @@ pub struct ViewportState {
     lod_view: u64,
     /// Refinement waits for the camera to stop ([`REFINE_STILL_MS`]).
     lod_rest: CameraRest,
+    /// Which mesh bodies show their triangles ([`crate::mesh_wire`]).
+    pub(crate) mesh_wire: std::sync::Mutex<crate::mesh_wire::MeshWire>,
+    /// The triangles are chosen once the camera stops, as refinement is.
+    wire_rest: CameraRest,
     /// Each body mesh's box (the mesh held, so its address stays its own), from the last state.
     mesh_bounds: std::sync::Mutex<MeshBounds>,
     /// Each shown body mesh's section index for the cut's normal (the mesh held, so its address
@@ -553,6 +557,8 @@ fn scene_key(app: &SolveApp) -> u64 {
     (std::sync::Arc::as_ptr(&crate::open_meshing::shown_world(app)) as usize).hash(&mut h);
     app.ui.visual_style.hash(&mut h);
     app.preferences.vertex_markers.hash(&mut h);
+    app.preferences.mesh_triangles.hash(&mut h);
+    app.viewport.mesh_wire.lock().map_or(0, |w| w.generation).hash(&mut h);
     app.ui.ground_shadow.hash(&mut h);
     // Nuclear Graphite Studio's default material, floor and shadow detail are built into the scene.
     crate::theme::studio().map(|l| (l.material, l.ground, l.quality)).hash(&mut h);
@@ -904,6 +910,49 @@ fn update_refinement(app: &mut SolveApp, ctx: &egui::Context, proj: &Proj) {
     }
 }
 
+/// Choose which mesh bodies show their triangles for this view ([`crate::mesh_wire`]): once the
+/// camera has stood still, from each one's typical triangle side on screen.
+fn update_mesh_wire(app: &mut SolveApp, ctx: &egui::Context, proj: &Proj) {
+    let st = crate::open_meshing::shown_world(app);
+    if !app.preferences.mesh_triangles || !st.bodies.iter().any(|b| b.body.is_mesh()) {
+        if let Ok(mut w) = app.viewport.mesh_wire.lock()
+            && !w.shown.is_empty()
+        {
+            w.set(std::collections::HashSet::new());
+        }
+        return;
+    }
+    let camera = crate::sketch_display::projection_key(proj, app.viewport.pixels_per_point());
+    let wait = app.viewport.wire_rest.wait(camera, crate::now_ms());
+    if wait > 0.0 {
+        ctx.request_repaint_after(std::time::Duration::from_millis(wait as u64 + 5));
+        return;
+    }
+    let ppp = f64::from(app.viewport.pixels_per_point());
+    let lens = crate::display_lod::Lens::new(&proj.cam, f64::from(proj.rect.height()) * ppp);
+    let bounds = body_bounds(app, &st);
+    let Ok(mut wire) = app.viewport.mesh_wire.lock() else { return };
+    let mut shown = std::collections::HashSet::new();
+    let mut live = std::collections::HashSet::new();
+    for (b, (name, bx)) in st.bodies.iter().zip(bounds.iter()) {
+        if b.name != *name || !b.body.is_mesh() || !app.session.body_visible(&b.name) {
+            continue;
+        }
+        let mesh = b.mesh();
+        live.insert(std::sync::Arc::as_ptr(&mesh) as usize);
+        let side = wire.side(&mesh);
+        let was = wire.shown.contains(&b.name);
+        // Off screen: kept as it was, so coming back into view rebuilds nothing.
+        let on_screen = screen_box(proj, bx, 0.0).is_some_and(|r| r.intersects(proj.rect)) || (proj.cam.fov > 0.0 && lens.in_front(bx));
+        let show = if on_screen { crate::mesh_wire::shows(mesh.triangles.len(), side * lens.px_per_mm(bx), was) } else { was };
+        if show {
+            shown.insert(b.name.clone());
+        }
+    }
+    wire.retain(&live);
+    wire.set(shown);
+}
+
 /// A body's look as the scene resolves it: the component/body colours, the body opacity and the
 /// faces with looks of their own.
 #[derive(Clone)]
@@ -1122,6 +1171,15 @@ struct BodyDraw {
     hidden_edge: crate::gpu::PaletteIndex,
     /// Its edges' width in pixels (finer in Nuclear Graphite Studio).
     edge_width: f32,
+    /// A mesh body's triangles are drawn as thin lines in this colour ([`crate::mesh_wire`]).
+    facets: Option<crate::gpu::PaletteIndex>,
+}
+
+/// A mesh body's triangle lines: its colour two fifths of the way to its edges', so they read
+/// on the faces without drowning them.
+fn facet_colour(body: [u8; 4], edge: [u8; 4]) -> [u8; 4] {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * 0.4).round().clamp(0.0, 255.0) as u8;
+    [mix(body[0], edge[0]), mix(body[1], edge[1]), mix(body[2], edge[2]), 255]
 }
 
 /// The model's edges' width: 1.3 px, or 1 px under Nuclear Graphite Studio's restrained edges.
@@ -1137,6 +1195,7 @@ impl BodyDraw {
         (std::sync::Arc::as_ptr(&self.mesh) as usize).hash(&mut h);
         self.place.iter().flatten().flatten().for_each(|v| v.to_bits().hash(&mut h));
         (self.faded, self.on_gpu, shaded, edges, hidden_edges, markers, self.slot_base, self.edge.0, self.hidden_edge.0).hash(&mut h);
+        self.facets.map(|f| f.0).hash(&mut h);
         self.edge_width.to_bits().hash(&mut h);
         h.finish()
     }
@@ -1175,6 +1234,22 @@ impl BodyDraw {
                 }
             }
         }
+        // A mesh body's triangles: each side once (the two triangles on a side run it opposite
+        // ways, so only the one running it from the lower corner draws it), under the outlines.
+        if let Some(facet) = self.facets.filter(|_| edges) {
+            let lower = |a: Vec3, b: Vec3| (a.x, a.y, a.z) < (b.x, b.y, b.z);
+            for t in &m.triangles {
+                let (Some(&a), Some(&b), Some(&c)) = (m.positions.get(t[0] as usize), m.positions.get(t[1] as usize), m.positions.get(t[2] as usize))
+                else {
+                    continue;
+                };
+                for (p, q) in [(a, b), (b, c), (c, a)] {
+                    if lower(p, q) {
+                        out.line(at(p), at(q), facet, FACET_WIDTH);
+                    }
+                }
+            }
+        }
         // Vertex markers follow the edges: drawn where they are, faint behind the model where
         // hidden edges are, and not in plain shaded (#7834).
         if edges && markers {
@@ -1188,6 +1263,9 @@ impl BodyDraw {
         }
     }
 }
+
+/// The width of a mesh body's triangle lines, in pixels: finer than its edges.
+const FACET_WIDTH: f32 = 0.8;
 
 /// How large a vertex marker is on the screen, in pixels: a small dot next to the 1.3 px edges,
 /// well inside the hover ring drawn over a vertex that can be picked.
@@ -1456,7 +1534,10 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
     // Allocate every body's slots before the scene's palette is copied, so the stable prefix
     // covers them; the colours themselves are written in the loop below, into both the arena
     // and the scene's palette.
-    let slots: Vec<_> = shown.iter().map(|b| arena.body(&b.name, b.body.face_count())).collect();
+    // A mesh body has one face; the slot after it is its triangles' line colour.
+    let slots: Vec<_> = shown.iter().map(|b| arena.body(&b.name, b.body.face_count() + usize::from(b.body.is_mesh()))).collect();
+    let wire =
+        if app.preferences.mesh_triangles { app.viewport.mesh_wire.lock().map(|w| w.shown.clone()).unwrap_or_default() } else { Default::default() };
     let mut sc = GpuScene::with_palette(crate::gpu::Palette::with_stable(arena.entries()));
     // Resolve looks once per body and appearance state: a theme, visibility or LOD rebuild does
     // not scan the whole design's face appearances again.
@@ -1566,6 +1647,11 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
         };
         set_palette_color(&mut arena, &mut sc.palette, slots.instance, [col[0], col[1], col[2], alpha]);
         let instanced = (!on_gpu && face_looks.is_empty()).then(|| instances.place(b, slots.instance, look)).flatten();
+        let facets = (b.body.is_mesh() && wire.contains(&b.name)).then(|| {
+            let slot = slots.face(1);
+            set_palette_color(&mut arena, &mut sc.palette, slot, facet_colour(col, edge_col));
+            slot
+        });
         let name = b.name.clone();
         let body = match instanced {
             Some((mesh, place)) => BodyDraw {
@@ -1581,6 +1667,7 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
                 edge: slots.edge,
                 hidden_edge: slots.hidden_edge,
                 edge_width: body_edge_width(),
+                facets,
             },
             None => BodyDraw {
                 name,
@@ -1595,6 +1682,7 @@ pub(crate) fn build_scene(app: &SolveApp) -> GpuScene {
                 edge: slots.edge,
                 hidden_edge: slots.hidden_edge,
                 edge_width: body_edge_width(),
+                facets,
             },
         };
         let key = body.key(shaded, edges, hidden_edges, markers);
@@ -3154,6 +3242,10 @@ pub(crate) fn dialog_pick(app: &mut SolveApp, hit: &Hit, sel: Sel) {
         return;
     }
     let sel = crate::dialogs_move::from_shown(app, sel);
+    // A reference pick, or a click that rejects (or restores) a suggested edge.
+    if crate::edge_suggest::take_pick(app, &sel) {
+        return;
+    }
     let Some(mut d) = app.dialog.take() else { return };
     // With holes moving by clicking (Preferences), a Single hole picked again on its face moves there.
     if app.preferences.hole_moves && crate::hole_place::pick_moves(&mut d, &app.session, &sel) {
@@ -3234,6 +3326,66 @@ struct EdgeColours {
 impl EdgeColours {
     fn new(sc: &mut GpuScene, core: Color32, halo: Color32) -> EdgeColours {
         EdgeColours { halo: sc.color(c4(halo)), core: sc.color(c4(core)), hidden: sc.color(c4(core.gamma_multiply(0.45))) }
+    }
+}
+
+/// Suggested edges (cyan, dashed), rejected ones (faint, dashed) and accepted groups the radius
+/// cannot build (the error colour), drawn as edges are: with depth, so what the model hides
+/// stays hidden. The dash follows the zoom (`size`); the geometry does not.
+fn suggestion_lines(sc: &mut GpuScene, app: &SolveApp, size: f64) {
+    let lines = crate::edge_suggest::overlay(app);
+    if lines.is_empty() {
+        return;
+    }
+    let t = Tokens::view();
+    let dash = (size * 0.035).max(1e-6);
+    for (line, look) in lines {
+        let (core, width, dashed) = match look {
+            crate::edge_suggest::Look::Suggested => (t.sel_suggest, 3.0, true),
+            crate::edge_suggest::Look::Rejected => (t.text_dim, 1.6, true),
+            crate::edge_suggest::Look::Failing => (t.error, 3.5, false),
+        };
+        let cols = EdgeColours::new(sc, core, t.hover_edge_halo);
+        let normals: Vec<[[f32; 3]; 2]> = Vec::new();
+        if !dashed {
+            edge_lines(sc, &line, cols, width, &normals);
+            continue;
+        }
+        // Dashes along the polyline: on for one dash, off for half of one.
+        let mut pieces: Vec<Vec3> = Vec::new();
+        let mut on = true;
+        let mut left = dash;
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = a.dist(b);
+            let mut s = 0.0;
+            while s < len {
+                let step = (len - s).min(left);
+                let (p, q) = (a.lerp(b, s / len), a.lerp(b, (s + step) / len));
+                if on {
+                    if pieces.last().is_none_or(|l| l.dist(p) > 1e-12) {
+                        if pieces.len() > 1 {
+                            edge_lines(sc, &pieces, cols, width, &normals);
+                        }
+                        pieces = vec![p];
+                    }
+                    pieces.push(q);
+                }
+                s += step;
+                left -= step;
+                if left <= 1e-12 {
+                    if on && pieces.len() > 1 {
+                        edge_lines(sc, &pieces, cols, width, &normals);
+                        pieces.clear();
+                    }
+                    on = !on;
+                    left = if on { dash } else { dash * 0.5 };
+                }
+            }
+        }
+        if on && pieces.len() > 1 {
+            edge_lines(sc, &pieces, cols, width, &normals);
+        }
     }
 }
 
@@ -3403,6 +3555,8 @@ fn highlight_geometry_key(app: &SolveApp) -> u64 {
     crate::render_workspace::active(app).hash(&mut h);
     app.session.active_sketch.hash(&mut h);
     (app.dialog.is_some(), app.tool.is_some()).hash(&mut h);
+    crate::edge_suggest::failing_edges().hash(&mut h);
+    crate::mesh_health::overlay(app).map(|o| std::sync::Arc::as_ptr(&o) as usize).hash(&mut h);
     // Which input is active decides what a round edge or face under the cursor stands for.
     app.dialog.as_ref().and_then(|d| d.active_input()).map(|i| i.accept).hash(&mut h);
     crate::theme::is_dark().hash(&mut h);
@@ -3738,6 +3892,14 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
     // A round edge or face under the cursor (or picked) in an axis input shows its axis, and a
     // circle in a point input its centre, as construction geometry. The axis runs through the
     // solid it belongs to, so it is drawn over the model.
+    suggestion_lines(&mut sc, app, size);
+    // The open sides of a mesh the repair offer is about, in the error colour.
+    if let Some(sides) = crate::mesh_health::overlay(app) {
+        let col = sc.color(c4(t.error));
+        for [a, b] in sides.iter() {
+            sc.line(a.to_f32(), b.to_f32(), col, 2.5, false);
+        }
+    }
     let (round_axes, round_centres) = round_pick_feedback(app);
     let construction = sc.color(c4(t.construction_geom));
     for (a, b) in round_axes {
@@ -3781,6 +3943,9 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
         (EdgeColours::new(&mut feedback, t.hover_edge, t.hover_edge_halo), EdgeColours::new(&mut feedback, t.sel_edge, t.sel_edge_rim));
     let mut hover_instances = HighlightInstances::default();
     let mut selected_instances = HighlightInstances::default();
+    // Selected edges of a Fillet group the entered radius cannot build show in the error colour.
+    let failing = crate::edge_suggest::failing_edges();
+    let failing_edge = EdgeColours::new(&mut feedback, t.error, t.sel_edge_rim);
     // Selected things.
     for x in &sel {
         match x {
@@ -3826,7 +3991,8 @@ pub(crate) fn build_highlight(app: &SolveApp) -> GpuScene {
                     let m = drawn(b);
                     let point = if carry(b).is_some() { crate::dialogs_move::shown_point(app, body, *point) } else { *point };
                     if let Some(e) = edge_of(&m, *index, point) {
-                        edge_lines(&mut feedback, e, selected_edge, 3.0, &edge_normals(&m, e));
+                        let cols = if failing.iter().any(|(fb, fi)| fb == body && fi == index) { failing_edge } else { selected_edge };
+                        edge_lines(&mut feedback, e, cols, 3.0, &edge_normals(&m, e));
                     }
                 }
             }
@@ -4284,6 +4450,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     // ---- model ----
     crate::frame_watch::step(app, "viewport before the model");
     update_refinement(app, ui.ctx(), &proj);
+    update_mesh_wire(app, ui.ctx(), &proj);
     // Levels of detail being made: keep frames coming to draw them when they are.
     if app.viewport.mesh_lods.busy() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -4504,7 +4671,9 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             dialog.restore_value_focus = true;
         }
         if resp.clicked() && !held && !reference_pick {
-            if app.tool.is_some() {
+            if app.tool.is_none() && crate::canvas_handles::click(app, &proj, p) {
+                // A calibration point picked on a canvas.
+            } else if app.tool.is_some() {
                 crate::tools::on_click(app, &proj, p, mods.shift);
             } else if app.dialog.as_ref().is_some_and(|d| d.wants_picks()) {
                 if let Some((hit, Some(sel))) = cand {
@@ -4873,6 +5042,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::inference::show(app, &painter, &proj);
     crate::drag_snap::show(app, &painter, &proj);
     crate::insert_handles::show(app, ui, &proj);
+    crate::canvas_handles::show(app, ui, &painter, &proj);
     crate::sketch_transform_ui::refresh(app);
     crate::sketch_transform_ui::show(app, ui, &proj);
     hover_highlight(app, &painter, &proj);
@@ -5006,6 +5176,7 @@ const STATUS_TOAST_MS: f64 = 6000.0;
 /// A single visual pattern for ongoing work, the existing six-second status, the 3D mouse
 /// calibration offer and the stand-up note, stacked from the bottom of the free view. Returns the toasts' rects.
 pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Rect) -> Vec<Rect> {
+    crate::mesh_health::update(app, ui.ctx());
     let placement_hint =
         app.tool.as_ref().filter(|tool| matches!(tool.cmd, "canvas.insert" | "canvas.decal")).map(|tool| crate::tools::hint(tool.cmd));
     // Nothing to show or time: an idle window skips the layout. The offer is checked too, as its clock
@@ -5016,6 +5187,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         && app.agent_computing().is_none()
         && crate::space_mouse_offer::offerable(app).is_none()
         && !crate::stand_up::note_pending(app)
+        && !crate::mesh_health::pending(app)
     {
         return Vec::new();
     }
@@ -5050,6 +5222,25 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
             }
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    }
+    // The offer to repair an inserted mesh that would not convert (holes, overfull or flipped
+    // sides): what is wrong, Repair, Repair and Convert, Close.
+    if let Some((name, found)) = crate::mesh_health::due(app) {
+        let actions = crate::mesh_health::actions(&found.health);
+        let labels: Vec<(&str, ToastKind)> = actions.iter().map(|(a, l)| (l.as_str(), a.kind())).collect();
+        let text = crate::mesh_health::text(&name, &found.health);
+        if let Some((r, clicked, buttons)) = paint_toast_with(ui, free, text, ToastLead::Dot(true), &labels) {
+            crate::scenario::publish_rect("toast:mesh_health", r);
+            for ((action, _), button) in actions.iter().zip(&buttons) {
+                crate::scenario::publish_handle(action.handle(), button.center());
+            }
+            obstacles.push(r);
+            free.max.y = r.top() - t.space_8;
+            shown.push(r);
+            if let Some((action, _)) = clicked.and_then(|i| actions.get(i)) {
+                crate::mesh_health::act(app, &name, *action);
+            }
+        }
     }
     // The 3D mouse calibration offer: text and actions from its module, drawn by the shared toast.
     if let Some(offer) = crate::space_mouse_offer::due(app, ui.ctx()) {

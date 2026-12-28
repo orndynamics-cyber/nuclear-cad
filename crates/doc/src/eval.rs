@@ -7545,6 +7545,26 @@ fn eval_feature(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st:
             let input = mb.traced();
             // The shell, and the operands of the operation that made it.
             let (nb, operands) = match direction.as_str() {
+                // No face opened: the body is hollowed (Fusion's shell of a whole body): the same
+                // outside, less a closed cavity inside (or grown out round the old body, or both).
+                _ if open.is_empty() => {
+                    if !(t > 1e-6) {
+                        return Err(DocError::Invalid("shell thickness must be positive".into()));
+                    }
+                    let (out, inn) = match direction.as_str() {
+                        "" | "inside" => (0.0, t),
+                        "outside" => (t, 0.0),
+                        "both" => (t / 2.0, t / 2.0),
+                        o => return Err(DocError::Invalid(format!("unknown shell direction `{o}` (inside, outside or both)"))),
+                    };
+                    let samples = face_samples(&mb);
+                    let outer = if out > 0.0 { Traced::step(kernel::offset_faces(&mb.body, &samples, out)?, &[&input]) } else { input };
+                    let inner = mb.before_as(crate::lineage::Operand::Inner(mb.name.clone()));
+                    let cavity = if inn > 0.0 { Traced::step(kernel::offset_faces(&mb.body, &samples, -inn)?, &[&inner]) } else { inner };
+                    let cut = kernel::boolean(&outer.body, &cavity.body, BoolOp::Cut)?
+                        .ok_or_else(|| DocError::Invalid("the shell removed everything".into()))?;
+                    (cut, vec![outer, cavity])
+                }
                 "" | "inside" => (kernel::shell(&mb.body, &open, t)?, vec![input]),
                 "outside" | "both" => {
                     // Walls grown out of the faces (or half out, half in): an offset body less a

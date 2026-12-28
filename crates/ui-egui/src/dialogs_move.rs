@@ -681,6 +681,8 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag) {
             };
             *slot = deg(v0.get(3 + axis.min(2)).copied().unwrap_or(0.0) + angle);
         }
+        // Move/Copy's triad has no scale arrows.
+        Change::Scale(_) => {}
     }
     if g.done {
         d.extra.remove("drag0");

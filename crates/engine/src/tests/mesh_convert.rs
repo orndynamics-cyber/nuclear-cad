@@ -607,3 +607,112 @@ fn conversion_from_another_branch_names_the_component_to_activate() {
     assert_eq!(s.doc.to_json(), before);
     assert_eq!((s.active_component, s.active_occurrence_path.clone()), context);
 }
+
+/// A box mesh as an STL writer often leaves it: corners not shared (each triangle its own),
+/// cracks of up to `crack` mm between them, and the top missing.
+fn broken_box(crack: f64) -> Session {
+    let body = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10., 20., 30.)).unwrap();
+    let mesh = body.tessellate(0.01).unwrap();
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    for (k, t) in mesh.triangles.iter().enumerate() {
+        let p = t.map(|i| mesh.positions[i as usize]);
+        // Leave the top (z = 30) open.
+        if p.iter().all(|p| (p.z - 30.0).abs() < 1e-9) {
+            continue;
+        }
+        let jitter = crack * 0.5 * (k % 3) as f64;
+        let base = (positions.len() / 3) as u32;
+        for q in p {
+            positions.extend([q.x + jitter, q.y, q.z - jitter]);
+        }
+        triangles.extend([base, base + 1, base + 2]);
+    }
+    let mut doc = Document::default();
+    doc.add_feature(
+        FeatureKind::MeshImport {
+            file: "broken.stl".into(),
+            meshes: vec![MeshData { name: "Mesh".into(), positions: positions.into(), triangles: triangles.into(), color: None }],
+        },
+        Some("Imported mesh"),
+    )
+    .unwrap();
+    Session::new(doc)
+}
+
+#[test]
+fn a_cracked_mesh_is_welded_closed() {
+    let mut s = broken_box(4e-5);
+    let before = run(&mut s, "mesh.check", json!({}));
+    assert!(before["bodies"][0]["holes"].as_u64().unwrap() > 1, "the cracks are open sides too: {before}");
+    let repaired = run(&mut s, "mesh.repair", json!({"body":"Mesh"}));
+    assert!(repaired["welded_vertices"].as_u64().unwrap() > 0, "{repaired}");
+    assert_eq!(repaired["filled_holes"], 1, "only the missing top is filled: {repaired}");
+    assert_eq!(repaired["after"]["closed"], true, "{repaired}");
+    assert_eq!(repaired["after"]["vertices"], 8);
+}
+
+#[test]
+fn a_broken_mesh_is_checked_repaired_in_place_and_then_converts() {
+    let mut s = broken_box(0.0);
+    let before = run(&mut s, "mesh.check", json!({}));
+    let row = &before["bodies"][0];
+    assert_eq!(row["body"], "Mesh");
+    assert_eq!(row["closed"], false);
+    assert_eq!(row["repair_suggested"], true);
+    assert!(row["open_edges"].as_u64().unwrap() > 0, "{before}");
+    assert_eq!(before["need_repair"], 1);
+    // Convert Mesh refuses it as it is, and says why.
+    let refused = s.execute("mesh.convert", &json!({"body":"Mesh"})).unwrap_err().to_string();
+    assert!(refused.contains("closed"), "{refused}");
+    // Nothing selected and one mesh body: the repair takes it.
+    let repaired = run(&mut s, "mesh.repair", json!({}));
+    assert_eq!(repaired["body"], "Mesh");
+    assert_eq!(repaired["filled_holes"], 1, "{repaired}");
+    assert_eq!(repaired["after"]["closed"], true, "{repaired}");
+    assert_eq!(repaired["after"]["convertible"], true);
+    assert_eq!(s.doc.features.len(), 1, "repaired in the Insert Mesh feature, no feature added");
+    let after = run(&mut s, "mesh.check", json!({"body":"Mesh"}));
+    assert_eq!(after["bodies"][0]["closed"], true, "{after}");
+    assert_eq!(after["need_repair"], 0);
+    // The repaired mesh converts, to the box's volume within the crack.
+    run(&mut s, "mesh.convert", json!({"body":"Mesh","tolerance":"0.05 mm"}));
+    assert!(!s.model.state().body("Mesh").unwrap().body.is_mesh());
+    assert!((volume(&mut s) - 6000.).abs() < 1e-6, "{}", volume(&mut s));
+    // Each step is its own undo step: back to the repaired mesh, then the broken one.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(run(&mut s, "mesh.check", json!({}))["bodies"][0]["closed"], true);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(run(&mut s, "mesh.check", json!({}))["bodies"][0]["closed"], false);
+}
+
+#[test]
+fn a_closed_mesh_needs_no_repair_and_the_design_is_unchanged() {
+    let mut s = imported_box();
+    let check = run(&mut s, "mesh.check", json!({}));
+    assert_eq!(check["bodies"][0]["closed"], true);
+    assert_eq!(check["bodies"][0]["repair_suggested"], false);
+    let doc = s.doc.to_json();
+    let r = run(&mut s, "mesh.repair", json!({"body":"Mesh"}));
+    assert_eq!(r["unchanged"], true, "{r}");
+    assert_eq!(s.doc.to_json(), doc);
+}
+
+#[test]
+fn mesh_repair_refuses_what_it_cannot_repair() {
+    let mut s = imported_box();
+    for (params, says) in [
+        (json!({"body":"Nope"}), "no body"),
+        (json!({"body":"Mesh","weld":-1}), "weld"),
+        (json!({"body":"Mesh","weld":"x"}), "weld"),
+        (json!({"body":"Mesh","fill_holes":3}), "fill_holes"),
+    ] {
+        let e = s.execute("mesh.repair", &params).unwrap_err().to_string();
+        assert!(e.contains(says), "{params}: {e}");
+    }
+    run(&mut s, "mesh.convert", json!({"body":"Mesh"}));
+    let e = s.execute("mesh.repair", &json!({"body":"Mesh"})).unwrap_err().to_string();
+    assert!(e.contains("mesh body"), "{e}");
+    let e = s.execute("mesh.check", &json!({"body":"Mesh"})).unwrap_err().to_string();
+    assert!(e.contains("not a mesh body"), "{e}");
+}

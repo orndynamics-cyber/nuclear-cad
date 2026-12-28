@@ -19,6 +19,7 @@ pub mod browser;
 pub mod browser_canvas;
 pub mod browser_prompts;
 pub mod canvas;
+pub(crate) mod canvas_handles;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -60,6 +61,7 @@ pub mod documents;
 pub mod drag_extrude;
 pub mod drag_snap;
 pub mod easyprint_ui;
+mod edge_suggest;
 pub mod edit_clipboard;
 pub mod edit_in_place;
 mod feature_edit;
@@ -116,7 +118,9 @@ mod material_editor;
 mod measurement_ui_tests;
 #[cfg(test)]
 mod menu_tests;
+pub(crate) mod mesh_health;
 pub(crate) mod mesh_lod;
+pub(crate) mod mesh_wire;
 pub mod messages;
 pub(crate) mod motion;
 pub mod nuclear_tools;
@@ -291,8 +295,10 @@ mod thin_extrude_tests;
 pub mod timeline;
 pub mod timeline_left;
 pub mod titlebar;
+pub mod tool_animation;
 pub mod tool_cursor;
 pub mod tool_modifiers;
+pub mod tool_tips;
 pub mod toolbar;
 pub mod toolbar_custom;
 pub mod tools;
@@ -2712,6 +2718,7 @@ impl SolveApp {
         // Before the dialog: a click on the view's OK or Cancel is for this frame's dialog.
         view_confirm::show(self, ui.ctx());
         dialogs::show(self, ui.ctx());
+        tool_tips::show(self, ui.ctx());
         input_shield::CadInput::block(self, ui, report_input);
         sketch_palette::show(self, ui.ctx());
         self.resolve_fit(ui.ctx());

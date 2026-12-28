@@ -1,0 +1,57 @@
+{
+  "ar": {
+    "parts.finding_seat": "جارٍ البحث عن مقعد القطعة…",
+    "parts.loading_part": "جارٍ تحميل القطعة…",
+    "prefs.occurrence_move_about_centre": "تحريك المكونات حول مركزها"
+  },
+  "de": {
+    "parts.finding_seat": "Sitz des Teils wird gesucht…",
+    "parts.loading_part": "Teil wird geladen…",
+    "prefs.occurrence_move_about_centre": "Komponenten um ihre Mitte bewegen"
+  },
+  "en": {
+    "parts.finding_seat": "Finding where the part seats…",
+    "parts.loading_part": "Loading the part…",
+    "prefs.occurrence_move_about_centre": "Move components about their centre"
+  },
+  "en-GB": {
+    "parts.finding_seat": "Finding where the part seats…",
+    "parts.loading_part": "Loading the part…",
+    "prefs.occurrence_move_about_centre": "Move components about their centre"
+  },
+  "fr": {
+    "parts.finding_seat": "Recherche de l’assise de la pièce…",
+    "parts.loading_part": "Chargement de la pièce…",
+    "prefs.occurrence_move_about_centre": "Déplacer les composants autour de leur centre"
+  },
+  "he": {
+    "parts.finding_seat": "מחפש היכן החלק יושב…",
+    "parts.loading_part": "טוען את החלק…",
+    "prefs.occurrence_move_about_centre": "הזזת רכיבים סביב מרכזם"
+  },
+  "ja": {
+    "parts.finding_seat": "部品の座面を検索中…",
+    "parts.loading_part": "部品を読み込み中…",
+    "prefs.occurrence_move_about_centre": "コンポーネントを中心を基準に移動"
+  },
+  "pt-BR": {
+    "parts.finding_seat": "Procurando onde a peça assenta…",
+    "parts.loading_part": "Carregando a peça…",
+    "prefs.occurrence_move_about_centre": "Mover componentes em torno do centro"
+  },
+  "ru": {
+    "parts.finding_seat": "Поиск посадочного места детали…",
+    "parts.loading_part": "Загрузка детали…",
+    "prefs.occurrence_move_about_centre": "Перемещать компоненты относительно их центра"
+  },
+  "vi": {
+    "parts.finding_seat": "Đang tìm vị trí lắp chi tiết…",
+    "parts.loading_part": "Đang tải chi tiết…",
+    "prefs.occurrence_move_about_centre": "Di chuyển thành phần quanh tâm của chúng"
+  },
+  "zh": {
+    "parts.finding_seat": "正在查找零件的安装位置…",
+    "parts.loading_part": "正在加载零件…",
+    "prefs.occurrence_move_about_centre": "围绕中心移动组件"
+  }
+}

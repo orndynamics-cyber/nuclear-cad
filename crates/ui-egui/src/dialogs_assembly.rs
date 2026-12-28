@@ -1104,7 +1104,10 @@ pub fn world_preview(s: &Session, cmds: &[(String, Value)], colors: Colors) -> O
     // Any feature, when components are placed away from their frames: the preview must show
     // the world the viewport shows.
     let moves = cmds.iter().all(|(c, _)| MOVES.contains(&c.as_str()));
-    if cmds.is_empty() || !(moves || solidcraft_engine::frames::placed(s)) {
+    // A standard part is a new component, placed at its seat by its occurrence: only the world
+    // shows it where it goes (the model's frame would draw it at the origin).
+    let parts = cmds.iter().any(|(c, _)| matches!(c.as_str(), "parts.fastener" | "parts.insert" | "parts.resize"));
+    if cmds.is_empty() || !(moves || parts || solidcraft_engine::frames::placed(s)) {
         return None;
     }
     let preview = match s.preview_visible_world(cmds) {
@@ -1119,8 +1122,9 @@ pub fn world_preview(s: &Session, cmds: &[(String, Value)], colors: Colors) -> O
         })
         .map(|(_, r)| r.clone());
     let (before, after) = (preview.before, preview.after);
-    // A moved component looks like itself (no new surface), with its old place as the ghost.
-    let colors = Colors { added: colors.body, new_body: colors.body, ..colors };
+    // A moved component looks like itself (no new surface), with its old place as the ghost. A
+    // new part is tinted as new.
+    let colors = if parts && !moves { colors } else { Colors { added: colors.body, new_body: colors.body, ..colors } };
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::preview::build(&before, &after, colors)));
     Some(match built {
         Ok(mut b) => {

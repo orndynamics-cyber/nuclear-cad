@@ -222,6 +222,16 @@ A release is two runs: **Nuclear CI** started by hand with a `version` (it becom
 and the same version. Builds made before the variables were set don't know the endpoint and can't
 update themselves; the first release with updates must be installed by hand once.
 
+**In GitLab CI** (`.gitlab-ci.yml`, the project's home now). The same steps in one pipeline:
+`tests` (Linux), `windows` (GitLab's hosted Windows runner), `macos` (only when a macOS runner is
+available: set the CI/CD variable `NUCLEAR_MACOS_RUNNER` to its tag; GitLab's hosted Mac runners
+need a paid plan, a Mac of your own with `gitlab-runner` works on the free plan), then the manual
+`update-release` job and `publish-update`. The variables have the same names as above, set under
+Settings ▸ CI/CD ▸ Variables, the four secret ones masked and protected. A release is one
+pipeline: Build ▸ Pipelines ▸ Run pipeline on the default branch with `NUCLEAR_VERSION` (and
+`NUCLEAR_CHANNEL`, default `stable`), then press play on `update-release` when the builds are
+green. Without a macOS build the release publishes Windows only.
+
 The endpoint URL is fixed inside every build that has it, so pick it once. Moving to another host
 later means publishing to both until the installed versions have updated.
 

@@ -1,32 +1,79 @@
 //! Canvas to Sketch: traces a canvas image into a sketch lying exactly on it.
 //!
-//! The image is reduced to at most `WORK_RES` pixels, the drawing is told from the background
-//! automatically (Otsu threshold; inverted when the border is dark), its outlines are found with
-//! interpolated marching squares, simplified, and written as lines (straight runs, with sharp
-//! corners rebuilt) and cubic Bézier splines (curved runs). Holes stay holes.
+//! The image is reduced to a working resolution (`detail`, 512 pixels on the long side by
+//! default) and read one of four ways (`trace`): filled shapes, a line drawing's centre lines,
+//! a photo's edges, or shapes under uneven light; Auto tells filled shapes from line drawings.
+//! The result is written as lines (straight runs, with sharp corners rebuilt) and cubic Bézier
+//! splines (curved runs). Holes stay holes.
 //!
 //! A canvas is capped by file size, not by pixel count, so the image's declared width × height
 //! is checked before anything is decoded (a small, highly compressible PNG can declare a huge
 //! size), and the decoder itself runs under the same limit.
+
+pub mod trace;
 
 use serde_json::{Value, json};
 use solidcraft_doc::canvas::{Canvas, base64_decode, image_info};
 use solidcraft_geom::Vec2;
 use solidcraft_io::Geom2;
 
+pub use trace::{Curve, Method, Prepared, Seg, TraceOptions, Traced};
+
 use super::CommandSpec;
 use crate::params::{bad, str_};
 use crate::{Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("canvas.to_sketch", "Canvas to Sketch", to_sketch).icon("canvas").params(concat!(
-    "canvas?: id or name (default: the last canvas); name?: the new sketch's name. Traces the canvas image (dark drawing on a light background, ",
-    "or the reverse) into a new sketch on the canvas plane, lying exactly on the image: lines, splines and holes"
+    "canvas?: id or name (default: the last canvas); name?: the new sketch's name; ",
+    "method?: auto (default) | outline (filled shapes) | centerline (line drawing: one curve per stroke) | edges (photo: where brightness changes) | adaptive (uneven light); ",
+    "sensitivity?: 0…1, higher finds fainter drawing (default: chosen from the picture); smoothing?: 0…4 (default 1); ",
+    "min_size?: leave out spots smaller than this share of the picture (0…0.05, default 0.0004); invert?: light drawing on dark (default: from the border); ",
+    "detail?: working resolution, pixels on the long side (128…2048, default 512). ",
+    "Traces the canvas image into a new sketch on the canvas plane, lying exactly on the image: lines, splines and holes"
 ))];
 
-const WORK_RES: u32 = 512;
-const MAX_LOOPS: usize = 2000;
 /// The largest image traced, in pixels (decoded as RGBA: 160 MB).
 const MAX_PIXELS: u64 = 40_000_000;
+
+/// A canvas's picture, decoded and reduced for tracing. The declared size is checked before
+/// decoding, and the decoder runs under the same limit.
+pub fn prepare(canvas: &Canvas, detail: u32) -> std::result::Result<Prepared, String> {
+    let bytes = base64_decode(&canvas.data).ok_or("the canvas image is damaged")?;
+    let (_, [iw, ih]) = image_info(&bytes).ok_or("only PNG and JPEG canvases can be traced")?;
+    if u64::from(iw) * u64::from(ih) > MAX_PIXELS {
+        return Err(format!("the canvas image is {iw} x {ih} pixels; tracing reads at most 40 megapixels, so scale the picture down first"));
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(|_| "the canvas image cannot be read")?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_PIXELS * 4 + (1 << 20));
+    reader.limits(limits);
+    let img = reader.decode().map_err(|_| "the canvas image cannot be read")?.to_rgba8();
+    Prepared::from_rgba(&img, detail).ok_or_else(|| "the canvas image is empty".to_string())
+}
+
+/// Image pixels (at the trace's working size) to the canvas plane: as wide as the canvas,
+/// centred, turned and mirrored like it.
+pub fn to_plane(canvas: &Canvas, size: [usize; 2]) -> impl Fn(Vec2) -> Vec2 + use<> {
+    let [w, h] = size;
+    let sc = canvas.width / w.max(1) as f64;
+    let (half_w, half_h) = (w as f64 * sc / 2.0, h as f64 * sc / 2.0);
+    let (sin, cos) = canvas.angle.sin_cos();
+    let (center, flip) = (canvas.center, canvas.flip);
+    move |q: Vec2| -> Vec2 {
+        let mut u = q.x * sc - half_w;
+        let v = half_h - q.y * sc;
+        if flip {
+            u = -u;
+        }
+        Vec2::new(center.x + u * cos - v * sin, center.y + u * sin + v * cos)
+    }
+}
+
+/// The trace as polylines on the canvas plane, for a preview: (points, closed).
+pub fn preview_lines(canvas: &Canvas, traced: &Traced) -> Vec<(Vec<Vec2>, bool)> {
+    let tf = to_plane(canvas, traced.size);
+    traced.curves.iter().map(|c| (c.polyline(6).into_iter().map(&tf).collect(), c.closed)).collect()
+}
 
 fn to_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "canvas.to_sketch";
@@ -34,39 +81,21 @@ fn to_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "finish the sketch being edited first"));
     }
     let canvas = pick(s, p, cmd)?;
-    let bytes = base64_decode(&canvas.data).ok_or_else(|| bad(cmd, "the canvas image is damaged"))?;
-    let (_, [iw, ih]) = image_info(&bytes).ok_or_else(|| bad(cmd, "only PNG and JPEG canvases can be traced"))?;
-    if u64::from(iw) * u64::from(ih) > MAX_PIXELS {
+    let opts = TraceOptions::from_params(p).map_err(|e| bad(cmd, e))?;
+    let prep = prepare(&canvas, opts.detail).map_err(|e| bad(cmd, e))?;
+    let traced = trace::trace(&prep, &opts);
+    if traced.curves.is_empty() {
         return Err(bad(
             cmd,
-            format!("the canvas image is {iw} x {ih} pixels; tracing reads at most 40 megapixels, so scale the picture down first"),
+            "no outline found in the image (it needs a drawing that stands out from its background: raise the sensitivity or try another method)",
         ));
     }
-    let (w, h, ink) = load(&bytes).ok_or_else(|| bad(cmd, "the canvas image cannot be read"))?;
-    let opts = Opts { threshold: otsu(&ink), ..Opts::default() };
-    let loops = trace(&ink, w, h, &opts);
-    if loops.is_empty() {
-        return Err(bad(cmd, "no outline found in the image (it needs a drawing that stands out from its background)"));
-    }
-    // Image pixels -> canvas plane: width as the canvas, centred, turned and mirrored like it.
-    let sc = canvas.width / w as f64;
-    let (half_w, half_h) = (w as f64 * sc / 2.0, h as f64 * sc / 2.0);
-    let (sin, cos) = canvas.angle.sin_cos();
-    let (center, flip) = (canvas.center, canvas.flip);
-    let tf = move |q: Vec2| -> Vec2 {
-        let mut u = q.x * sc - half_w;
-        let v = half_h - q.y * sc;
-        if flip {
-            u = -u;
-        }
-        Vec2::new(center.x + u * cos - v * sin, center.y + u * sin + v * cos)
-    };
-    let straight = opts.straight_min * w.max(h) as f64;
+    let tf = to_plane(&canvas, traced.size);
     let mut geom = Vec::new();
-    for l in &loops {
-        let mut cur = l.points.first().copied().unwrap_or_default();
-        for seg in segments(l, &opts, straight) {
-            match seg {
+    for c in &traced.curves {
+        let mut cur = c.start;
+        for seg in &c.segs {
+            match *seg {
                 Seg::Line(b) => geom.push(Geom2::Line(tf(cur), tf(b))),
                 Seg::Cubic(c1, c2, b) => geom.push(Geom2::Spline { pts: vec![tf(cur), tf(c1), tf(c2), tf(b)], control: true, degree: 3 }),
             }
@@ -76,6 +105,7 @@ fn to_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_(p, "name").map(str::to_string).unwrap_or_else(|| format!("{} sketch", canvas.name));
     let r = super::sketch::create_sketch_with_plane(s, &json!({ "name": name }), canvas.plane.clone(), None)?;
     let id = r.get("sketch").and_then(Value::as_u64);
+    let sc = canvas.width / traced.size[0].max(1) as f64;
     let tol = (sc * 0.01).max(1e-6);
     let made = super::sketch::edit(s, &json!({}), cmd, false, |sk, _| {
         let (cs, _) = super::sketch_import::add_geometry(sk, &geom, &|q| q, 1.0, tol)?;
@@ -90,8 +120,12 @@ fn to_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     finish(s, &json!({}))?;
-    let holes = loops.iter().filter(|l| l.depth % 2 == 1).count();
-    Ok(json!({"sketch": id, "name": name, "canvas": canvas.id, "curves": curves, "outlines": loops.len() - holes, "holes": holes, "info": info}))
+    Ok(json!({
+        "sketch": id, "name": name, "canvas": canvas.id, "curves": curves,
+        "outlines": traced.outlines(), "holes": traced.holes(), "open": traced.open(),
+        "method": traced.method.name(), "sensitivity": (traced.sensitivity * 1000.0).round() / 1000.0, "inverted": traced.inverted,
+        "info": info
+    }))
 }
 
 fn pick(s: &Session, p: &Value, cmd: &str) -> Result<Canvas> {
@@ -105,465 +139,6 @@ fn pick(s: &Session, p: &Value, cmd: &str) -> Result<Canvas> {
     found.cloned().ok_or_else(|| {
         bad(cmd, if all.is_empty() { "the design has no canvas (Insert > Canvas first)".to_string() } else { "no such canvas".to_string() })
     })
-}
-
-/// Ink (0 background … 1 drawing) at working resolution, row-major. The decoder is limited to
-/// `MAX_PIXELS` too, whatever the header said.
-fn load(bytes: &[u8]) -> Option<(usize, usize, Vec<f64>)> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_PIXELS * 4 + (1 << 20));
-    reader.limits(limits);
-    let img = reader.decode().ok()?.to_rgba8();
-    let (iw, ih) = img.dimensions();
-    if iw == 0 || ih == 0 {
-        return None;
-    }
-    let k = (WORK_RES as f64 / iw.max(ih) as f64).min(1.0);
-    let (w, h) = (((iw as f64 * k).round() as u32).max(1), ((ih as f64 * k).round() as u32).max(1));
-    let img = if k < 1.0 { image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle) } else { img };
-    let mut ink: Vec<f64> = img
-        .pixels()
-        .map(|px| {
-            let [r, g, b, a] = px.0;
-            let a = a as f64 / 255.0;
-            // Transparent counts as white paper.
-            let lum = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64) / 255.0 * a + (1.0 - a);
-            1.0 - lum
-        })
-        .collect();
-    let (w, h) = (w as usize, h as usize);
-    // A dark border means a light drawing on a dark background.
-    let mut border = Vec::new();
-    for x in 0..w {
-        border.extend([ink.get(x), ink.get((h - 1) * w + x)]);
-    }
-    for y in 0..h {
-        border.extend([ink.get(y * w), ink.get(y * w + w - 1)]);
-    }
-    let border: Vec<f64> = border.into_iter().flatten().copied().collect();
-    if !border.is_empty() && border.iter().sum::<f64>() / border.len() as f64 > 0.5 {
-        ink.iter_mut().for_each(|v| *v = 1.0 - *v);
-    }
-    Some((w, h, ink))
-}
-
-/// The threshold that best splits drawing from background (Otsu), taken halfway between both.
-fn otsu(ink: &[f64]) -> f64 {
-    let mut hist = [0u64; 256];
-    for v in ink {
-        if let Some(c) = hist.get_mut(((v * 255.0) as usize).min(255)) {
-            *c += 1;
-        }
-    }
-    let total: u64 = hist.iter().sum();
-    let sum_all: f64 = hist.iter().enumerate().map(|(i, c)| i as f64 * *c as f64).sum();
-    let (mut w0, mut s0, mut best, mut best_t) = (0u64, 0.0, -1.0, 0.5);
-    for (t, c) in hist.iter().enumerate() {
-        w0 += c;
-        if w0 == 0 {
-            continue;
-        }
-        let w1 = total - w0;
-        if w1 == 0 {
-            break;
-        }
-        s0 += t as f64 * *c as f64;
-        let (m0, m1) = (s0 / w0 as f64, (sum_all - s0) / w1 as f64);
-        let var = w0 as f64 * w1 as f64 * (m0 - m1).powi(2);
-        if var > best {
-            best = var;
-            best_t = (m0 + m1) / 2.0 / 255.0;
-        }
-    }
-    best_t.clamp(0.15, 0.85)
-}
-
-struct Opts {
-    threshold: f64,
-    blur: usize,
-    tolerance: f64,
-    min_area: f64,
-    corner_angle: f64,
-    straight_min: f64,
-}
-
-impl Default for Opts {
-    fn default() -> Self {
-        Opts { threshold: 0.5, blur: 1, tolerance: 1.0, min_area: 0.0004, corner_angle: 50.0, straight_min: 0.04 }
-    }
-}
-
-struct Loop {
-    points: Vec<Vec2>,
-    /// How far the original outline strays from each simplified span (px), and the line
-    /// through the span's inner samples, used to keep straight spans straight.
-    dev: Vec<f64>,
-    area: f64,
-    depth: usize,
-    bbox: [f64; 4],
-}
-
-fn blur(g: &[f64], w: usize, h: usize, r: usize) -> Vec<f64> {
-    if r == 0 {
-        return g.to_vec();
-    }
-    let pass = |src: &[f64], n: usize, stride: usize, count: usize, step: usize| -> Vec<f64> {
-        let mut out = vec![0.0; src.len()];
-        let k = (2 * r + 1) as f64;
-        for line in 0..count {
-            let at = |i: isize| -> f64 {
-                let i = i.clamp(0, n as isize - 1) as usize;
-                src.get(line * step + i * stride).copied().unwrap_or(0.0)
-            };
-            let mut sum: f64 = (-(r as isize)..=r as isize).map(&at).sum();
-            for i in 0..n {
-                if let Some(o) = out.get_mut(line * step + i * stride) {
-                    *o = sum / k;
-                }
-                sum += at(i as isize + r as isize + 1) - at(i as isize - r as isize);
-            }
-        }
-        out
-    };
-    let rows = pass(g, w, 1, h, w);
-    pass(&rows, h, w, w, 1)
-}
-
-fn trace(ink: &[f64], w: usize, h: usize, o: &Opts) -> Vec<Loop> {
-    let g = blur(ink, w, h, o.blur);
-    // A one-pixel empty frame closes every outline.
-    let (pw, ph) = (w + 2, h + 2);
-    let mut v = vec![0.0; pw * ph];
-    for y in 0..h {
-        for x in 0..w {
-            if let (Some(d), Some(s)) = (v.get_mut((y + 1) * pw + x + 1), g.get(y * w + x)) {
-                *d = *s;
-            }
-        }
-    }
-    let raw = contours(&v, pw, ph, o.threshold);
-    let min_area = (o.min_area * (w * h) as f64).max(1.0);
-    let mut loops = Vec::new();
-    for pts in raw {
-        let pts: Vec<Vec2> = pts.into_iter().map(|q| Vec2::new(q.x - 0.5, q.y - 0.5)).collect();
-        if area(&pts).abs() < min_area {
-            continue;
-        }
-        let (simp, dev, lines) = simplify_closed(&pts, o.tolerance.max(0.05), o.blur as f64 + 2.0);
-        let simp = sharpen(&simp, &dev, &lines, flat(o), o.blur as f64 + 3.0);
-        let a = area(&simp);
-        if simp.len() < 3 || a.abs() < 1.0 {
-            continue;
-        }
-        let xs = simp.iter().map(|q| q.x);
-        let ys = simp.iter().map(|q| q.y);
-        let bbox =
-            [xs.clone().fold(f64::MAX, f64::min), ys.clone().fold(f64::MAX, f64::min), xs.fold(f64::MIN, f64::max), ys.fold(f64::MIN, f64::max)];
-        loops.push(Loop { points: simp, dev, area: a, depth: 0, bbox });
-        if loops.len() >= MAX_LOOPS {
-            break;
-        }
-    }
-    // Nesting depth: how many larger outlines contain it (even: filled, odd: a hole).
-    let depths: Vec<usize> = loops
-        .iter()
-        .enumerate()
-        .map(|(i, li)| {
-            let q = li.points.first().copied().unwrap_or_default();
-            loops
-                .iter()
-                .enumerate()
-                .filter(|(j, lj)| {
-                    *j != i
-                        && lj.area.abs() > li.area.abs()
-                        && q.x >= lj.bbox[0]
-                        && q.x <= lj.bbox[2]
-                        && q.y >= lj.bbox[1]
-                        && q.y <= lj.bbox[3]
-                        && inside(q, &lj.points)
-                })
-                .count()
-        })
-        .collect();
-    for (l, d) in loops.iter_mut().zip(depths) {
-        l.depth = d;
-    }
-    loops
-}
-
-/// Interpolated marching squares: closed outlines at `t`, in grid coordinates.
-fn contours(v: &[f64], w: usize, h: usize, t: f64) -> Vec<Vec<Vec2>> {
-    use std::collections::HashMap;
-    let at = |x: usize, y: usize| v.get(y * w + x).copied().unwrap_or(0.0);
-    let frac = |a: f64, b: f64| if (b - a).abs() < 1e-12 { 0.5 } else { (t - a) / (b - a) };
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut pos: HashMap<usize, Vec2> = HashMap::new();
-    for y in 0..h.saturating_sub(1) {
-        for x in 0..w.saturating_sub(1) {
-            let (a, b, c, d) = (at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1));
-            let idx = (usize::from(a > t) << 3) | (usize::from(b > t) << 2) | (usize::from(c > t) << 1) | usize::from(d > t);
-            let centre = (a + b + c + d) / 4.0 > t;
-            // Edges: 0 top, 1 right, 2 bottom, 3 left.
-            let segs: &[(u8, u8)] = match idx {
-                1 | 14 => &[(3, 2)],
-                2 | 13 => &[(2, 1)],
-                3 | 12 => &[(3, 1)],
-                4 | 11 => &[(0, 1)],
-                6 | 9 => &[(0, 2)],
-                7 | 8 => &[(0, 3)],
-                5 if centre => &[(0, 3), (2, 1)],
-                5 => &[(0, 1), (3, 2)],
-                10 if centre => &[(0, 1), (3, 2)],
-                10 => &[(0, 3), (2, 1)],
-                _ => &[],
-            };
-            for &(e1, e2) in segs {
-                let mut keys = [0usize; 2];
-                for (slot, e) in keys.iter_mut().zip([e1, e2]) {
-                    let (k, p) = match e {
-                        0 => ((y * w + x) * 2, Vec2::new(x as f64 + frac(a, b), y as f64)),
-                        2 => (((y + 1) * w + x) * 2, Vec2::new(x as f64 + frac(d, c), (y + 1) as f64)),
-                        3 => ((y * w + x) * 2 + 1, Vec2::new(x as f64, y as f64 + frac(a, d))),
-                        _ => ((y * w + x + 1) * 2 + 1, Vec2::new((x + 1) as f64, y as f64 + frac(b, c))),
-                    };
-                    pos.entry(k).or_insert(p);
-                    *slot = k;
-                }
-                adj.entry(keys[0]).or_default().push(keys[1]);
-                adj.entry(keys[1]).or_default().push(keys[0]);
-            }
-        }
-    }
-    let mut keys: Vec<usize> = adj.keys().copied().collect();
-    keys.sort_unstable();
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for start in keys {
-        if !seen.insert(start) {
-            continue;
-        }
-        let mut lp = vec![start];
-        let (mut prev, mut cur) = (usize::MAX, start);
-        for _ in 0..adj.len() + 1 {
-            let Some(n) = adj.get(&cur) else { break };
-            let next = match (n.first(), n.get(1)) {
-                (Some(&a), Some(&b)) => {
-                    if a != prev {
-                        a
-                    } else {
-                        b
-                    }
-                }
-                (Some(&a), None) => a,
-                _ => break,
-            };
-            if next == start || !seen.insert(next) {
-                break;
-            }
-            lp.push(next);
-            (prev, cur) = (cur, next);
-        }
-        if lp.len() >= 3 {
-            out.push(lp.iter().filter_map(|k| pos.get(k).copied()).collect());
-        }
-    }
-    out
-}
-
-fn area(p: &[Vec2]) -> f64 {
-    let n = p.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (p[i], p[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum::<f64>()
-        / 2.0
-}
-
-fn inside(q: Vec2, p: &[Vec2]) -> bool {
-    let n = p.len();
-    let mut c = false;
-    let mut j = n.wrapping_sub(1);
-    for i in 0..n {
-        let (a, b) = (p[i], p[j % n]);
-        if (a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x {
-            c = !c;
-        }
-        j = i;
-    }
-    c
-}
-
-fn seg_dist(q: Vec2, a: Vec2, b: Vec2) -> f64 {
-    let d = b - a;
-    let l2 = d.x * d.x + d.y * d.y;
-    if l2 == 0.0 {
-        return q.dist(a);
-    }
-    let u = (((q.x - a.x) * d.x + (q.y - a.y) * d.y) / l2).clamp(0.0, 1.0);
-    q.dist(a + d * u)
-}
-
-/// Douglas–Peucker on an open chain: the indices kept.
-fn dp_open(p: &[Vec2], eps: f64) -> Vec<usize> {
-    let n = p.len();
-    if n < 3 {
-        return (0..n).collect();
-    }
-    let mut keep = vec![false; n];
-    keep[0] = true;
-    keep[n - 1] = true;
-    let mut stack = vec![(0, n - 1)];
-    while let Some((i, j)) = stack.pop() {
-        let (mut best, mut bi) = (-1.0, 0);
-        for k in i + 1..j {
-            let d = seg_dist(p[k], p[i], p[j]);
-            if d > best {
-                best = d;
-                bi = k;
-            }
-        }
-        if best > eps && bi > 0 {
-            keep[bi] = true;
-            stack.push((i, bi));
-            stack.push((bi, j));
-        }
-    }
-    keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect()
-}
-
-type Line2 = Option<(Vec2, Vec2)>;
-
-/// Simplified closed outline, with each span's straightness (the original samples away from
-/// its ends against the line through the first and last of them) and that line.
-fn simplify_closed(p: &[Vec2], eps: f64, margin: f64) -> (Vec<Vec2>, Vec<f64>, Vec<Line2>) {
-    let n = p.len();
-    if n < 5 {
-        return (p.to_vec(), vec![f64::INFINITY; n], vec![None; n]);
-    }
-    let p0 = p[0];
-    let far = (0..n).max_by(|a, b| p[*a].dist(p0).total_cmp(&p[*b].dist(p0))).unwrap_or(0);
-    let a = dp_open(&p[..=far], eps);
-    let mut tail = p[far..].to_vec();
-    tail.push(p0);
-    let b: Vec<usize> = dp_open(&tail, eps).into_iter().map(|i| far + i).collect();
-    let mut idx: Vec<usize> = a[..a.len().saturating_sub(1)].iter().chain(&b[..b.len().saturating_sub(1)]).copied().collect();
-    idx.dedup_by(|x, y| p[*x % n].dist(p[*y % n]) < 1e-6);
-    if idx.len() > 1 && p[idx[0] % n].dist(p[idx[idx.len() - 1] % n]) < 1e-6 {
-        idx.pop();
-    }
-    let m = idx.len();
-    let mut dev = Vec::with_capacity(m);
-    let mut lines = Vec::with_capacity(m);
-    for k in 0..m {
-        let (i, j) = (idx[k] % n, idx[(k + 1) % m] % n);
-        let (a, b) = (p[i], p[j]);
-        let span: Vec<usize> = if j > i { (i + 1..j).collect() } else { (i + 1..n).chain(0..j).collect() };
-        let inner: Vec<Vec2> = span.iter().map(|q| p[*q]).filter(|q| q.dist(a).min(q.dist(b)) > margin).collect();
-        match (inner.first(), inner.last()) {
-            (Some(&s), Some(&e)) if inner.len() >= 2 && s.dist(e) > 1.0 => {
-                let d = e - s;
-                let len = (d.x * d.x + d.y * d.y).sqrt();
-                dev.push(inner.iter().map(|r| ((r.x - s.x) * d.y - (r.y - s.y) * d.x).abs() / len).fold(0.0, f64::max));
-                lines.push(Some((s, e)));
-            }
-            _ => {
-                dev.push(f64::INFINITY);
-                lines.push(None);
-            }
-        }
-    }
-    (idx.iter().map(|i| p[*i % n]).collect(), dev, lines)
-}
-
-fn intersect((p1, p2): (Vec2, Vec2), (p3, p4): (Vec2, Vec2)) -> Option<Vec2> {
-    let d = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
-    if d.abs() < 1e-9 {
-        return None;
-    }
-    let a = p1.x * p2.y - p1.y * p2.x;
-    let b = p3.x * p4.y - p3.y * p4.x;
-    Some(Vec2::new((a * (p3.x - p4.x) - (p1.x - p2.x) * b) / d, (a * (p3.y - p4.y) - (p1.y - p2.y) * b) / d))
-}
-
-/// A corner between two straight spans moves to where their lines meet (blur rounds it).
-fn sharpen(p: &[Vec2], dev: &[f64], lines: &[Line2], flat: f64, reach: f64) -> Vec<Vec2> {
-    let n = p.len();
-    let mut out = p.to_vec();
-    for i in 0..n {
-        let a = (i + n - 1) % n;
-        if let (Some(&da), Some(&di), Some(Some(la)), Some(Some(li))) = (dev.get(a), dev.get(i), lines.get(a), lines.get(i))
-            && da <= flat
-            && di <= flat
-            && let Some(q) = intersect(*la, *li)
-            && q.dist(p[i]) <= reach
-        {
-            out[i] = q;
-        }
-    }
-    out
-}
-
-fn flat(o: &Opts) -> f64 {
-    (o.tolerance * 0.35).max(0.3)
-}
-
-#[derive(Clone, Copy)]
-enum Seg {
-    Line(Vec2),
-    Cubic(Vec2, Vec2, Vec2),
-}
-
-impl Seg {
-    fn end(&self) -> Vec2 {
-        match *self {
-            Seg::Line(b) | Seg::Cubic(_, _, b) => b,
-        }
-    }
-}
-
-/// The outline as lines (long straight spans) and cubic Béziers through the other vertices,
-/// G1 where they meet a line or each other, kinked at sharp corners.
-fn segments(l: &Loop, o: &Opts, straight: f64) -> Vec<Seg> {
-    let p = &l.points;
-    let n = p.len();
-    let len: Vec<f64> = (0..n).map(|i| p[(i + 1) % n].dist(p[i])).collect();
-    let fl = flat(o);
-    let line: Vec<bool> = (0..n).map(|i| len[i] >= straight && l.dev.get(i).is_none_or(|d| *d <= fl)).collect();
-    let sharp: Vec<bool> = (0..n)
-        .map(|i| {
-            let (u, v) = (p[i] - p[(i + n - 1) % n], p[(i + 1) % n] - p[i]);
-            (u.x * v.y - u.y * v.x).atan2(u.x * v.x + u.y * v.y).abs().to_degrees() > o.corner_angle
-        })
-        .collect();
-    let unit = |v: Vec2| {
-        let l = (v.x * v.x + v.y * v.y).sqrt();
-        if l > 0.0 { v * (1.0 / l) } else { Vec2::ZERO }
-    };
-    // The direction at vertex i for the curve on span `seg` (i or i - 1).
-    let tangent = |i: usize, seg: usize| -> Vec2 {
-        if sharp[i] {
-            return p[(seg + 1) % n] - p[seg];
-        }
-        let other = if seg == i { (i + n - 1) % n } else { i };
-        if line[other] {
-            return p[(other + 1) % n] - p[other];
-        }
-        p[(i + 1) % n] - p[(i + n - 1) % n]
-    };
-    (0..n)
-        .map(|i| {
-            let j = (i + 1) % n;
-            if line[i] {
-                return Seg::Line(p[j]);
-            }
-            // Handles a third of the span long: no overshoot or loops between unequal spans.
-            let k = len[i] / 3.0;
-            Seg::Cubic(p[i] + unit(tangent(i, i)) * k, p[j] - unit(tangent(j, i)) * k, p[j])
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -622,5 +197,132 @@ mod tests {
         let e = s.execute("canvas.to_sketch", &json!({})).unwrap_err().to_string();
         assert!(e.contains("40 megapixels"), "{e}");
         assert!(s.doc.features.is_empty(), "nothing is added");
+    }
+
+    fn png(img: &image::RgbaImage) -> String {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        base64_encode(&out.into_inner())
+    }
+
+    /// A pen drawing: a 3 px rectangle outline and a 3 px diagonal stroke on white.
+    fn line_drawing() -> image::RgbaImage {
+        let mut img = image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 255, 255, 255]));
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let (xf, yf) = (x as f64, y as f64);
+            let in_box = (40..=260).contains(&x) && (40..=160).contains(&y);
+            let edge =
+                in_box && ((x as i64 - 40).abs() <= 1 || (x as i64 - 260).abs() <= 1 || (y as i64 - 40).abs() <= 1 || (y as i64 - 160).abs() <= 1);
+            let diag = (60.0..=240.0).contains(&xf) && ((yf - 60.0) - (xf - 60.0) * (80.0 / 180.0)).abs() <= 1.5;
+            if edge || diag {
+                *px = image::Rgba([20, 20, 20, 255]);
+            }
+        }
+        img
+    }
+
+    fn sketch_lengths(s: &Session, id: u64) -> (usize, f64) {
+        let ss = s.model.state().sketch(id).unwrap().clone();
+        let n = ss.sketch.curves.len();
+        (n, ss.profiles.iter().map(|p| p.area).fold(0.0, f64::max))
+    }
+
+    /// A line drawing becomes one curve per stroke: the rectangle is one closed outline (220 x
+    /// 120 px at 0.5 mm/px = 110 x 60 mm), not the two sides of a 3 px band.
+    #[test]
+    fn a_line_drawing_traces_its_centre_lines() {
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": png(&line_drawing()), "plane": "XY", "width": 150})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({})).unwrap();
+        assert_eq!(r["method"], "centerline", "Auto sees thin strokes: {r}");
+        let (_, biggest) = sketch_lengths(&s, r["sketch"].as_u64().unwrap());
+        // The rectangle is one profile of about 110 x 60 mm.
+        assert!(biggest > 1500.0 && biggest < 110.0 * 60.0 * 1.03, "{biggest} {r}");
+        // Filled shapes read the same picture as bands: thin rings of tiny area.
+        s.execute("edit.undo", &json!({})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({"method": "outline"})).unwrap();
+        assert_eq!(r["method"], "outline");
+        assert!(r["holes"].as_u64().unwrap() >= 1, "{r}");
+    }
+
+    /// A pen drawing photographed under uneven light (the left side in shadow, at half the
+    /// brightness): the light is evened out first, so it still reads as the same line drawing
+    /// rather than the shadow becoming one big shape.
+    #[test]
+    fn uneven_light_is_evened_out_before_tracing() {
+        let mut img = line_drawing();
+        for (x, _, px) in img.enumerate_pixels_mut() {
+            let f = 0.5 + 0.5 * x as f64 / 300.0;
+            for c in px.0.iter_mut().take(3) {
+                *c = (*c as f64 * f) as u8;
+            }
+        }
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": png(&img), "plane": "XY", "width": 150})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({})).unwrap();
+        assert_eq!(r["method"], "centerline", "{r}");
+        let (_, biggest) = sketch_lengths(&s, r["sketch"].as_u64().unwrap());
+        assert!((biggest - 110.0 * 60.0).abs() < 110.0 * 60.0 * 0.04, "the rectangle, not the shadow: {biggest} {r}");
+    }
+
+    /// Sensitivity decides what counts as drawing: a light grey square is found when the
+    /// sensitivity is high and left out when it is low.
+    #[test]
+    fn sensitivity_finds_fainter_drawing() {
+        let mut img = image::RgbaImage::from_pixel(200, 200, image::Rgba([255, 255, 255, 255]));
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            if (20..80).contains(&x) && (20..80).contains(&y) {
+                *px = image::Rgba([0, 0, 0, 255]);
+            } else if (120..180).contains(&x) && (120..180).contains(&y) {
+                *px = image::Rgba([200, 200, 200, 255]);
+            }
+        }
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": png(&img), "width": 100})).unwrap();
+        let low = s.execute("canvas.to_sketch", &json!({"method": "outline", "sensitivity": 0.3})).unwrap();
+        assert_eq!(low["outlines"], 1, "{low}");
+        s.execute("edit.undo", &json!({})).unwrap();
+        let high = s.execute("canvas.to_sketch", &json!({"method": "outline", "sensitivity": 85})).unwrap();
+        assert_eq!(high["outlines"], 2, "a percentage reads as 0.85: {high}");
+        assert!(s.execute("canvas.to_sketch", &json!({"method": "magic"})).is_err());
+    }
+
+    /// Edges find a shape in a photo-like picture with no black or white: a soft grey disc on a
+    /// gradient, outlined once around its rim.
+    #[test]
+    fn edges_outline_a_photo_like_picture() {
+        let mut img = image::RgbaImage::new(240, 160);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let bg = 150.0 + 60.0 * x as f64 / 240.0;
+            let d = ((x as f64 - 120.0).powi(2) + (y as f64 - 80.0).powi(2)).sqrt();
+            let v = if d < 50.0 { 95.0 } else { bg };
+            *px = image::Rgba([v as u8, v as u8, v as u8, 255]);
+        }
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": png(&img), "width": 240})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({"method": "edges"})).unwrap();
+        let id = r["sketch"].as_u64().unwrap();
+        let (_, biggest) = sketch_lengths(&s, id);
+        let disc = std::f64::consts::PI * 50.0f64.powi(2);
+        assert!((biggest - disc).abs() < disc * 0.12, "{biggest} vs {disc}: {r}");
+        // Uneven light: the same picture as shapes against their surroundings.
+        s.execute("edit.undo", &json!({})).unwrap();
+        let r = s.execute("canvas.to_sketch", &json!({"method": "adaptive"})).unwrap();
+        assert!(r["curves"].as_u64().unwrap() > 0, "{r}");
+    }
+
+    /// The preview is the same trace the command makes, on the canvas plane.
+    #[test]
+    fn preview_matches_the_trace() {
+        let mut s = Session::default();
+        s.execute("canvas.insert", &json!({"data": picture(), "plane": "XY", "width": 100, "center": [10, 5]})).unwrap();
+        let c = s.doc.canvases[0].clone();
+        let prep = super::prepare(&c, 512).unwrap();
+        let t = super::trace::trace(&prep, &super::TraceOptions::default());
+        assert_eq!((t.outlines(), t.holes()), (2, 1));
+        let lines = super::preview_lines(&c, &t);
+        assert_eq!(lines.len(), 3);
+        // On the image: x from -40 to 60, y from -20 to 30.
+        assert!(lines.iter().flat_map(|(p, _)| p).all(|q| q.x > -41.0 && q.x < 61.0 && q.y > -21.0 && q.y < 31.0));
     }
 }

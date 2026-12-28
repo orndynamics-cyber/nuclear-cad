@@ -286,6 +286,7 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, p: Pos2) -> bool {
             && app.tool.is_none()
             && crate::browser::occurrence_triad_model(app).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p)))
         || crate::place_gizmo::contains_pointer(app, p)
+        || crate::canvas_handles::owns_pointer(app, proj, p)
 }
 
 /// Draw the manipulator and the value box (called by the viewport after the model is drawn).

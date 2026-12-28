@@ -7,7 +7,9 @@ use solidcraft_geom::{Loop2, Plane, Region2, Vec2, Vec3};
 
 use crate::{Body, KernelError, Result};
 
-const MAX_TRIANGLES: usize = 50_000;
+/// Most triangles Convert Mesh takes.
+pub const MAX_CONVERT_TRIANGLES: usize = 50_000;
+const MAX_TRIANGLES: usize = MAX_CONVERT_TRIANGLES;
 const MAX_BOUNDARY: usize = 8192;
 /// Nesting certification runs two planar booleans per pair of boundary loops,
 /// so the loop count (not the segment count) bounds its cost: 50 loops (an

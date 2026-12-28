@@ -791,6 +791,7 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value) ->
                 .collect::<Vec<_>>(),
             "dimension_selected": crate::dim_view::selected(app),
             "dimension_editing": crate::dim_view::editing(),
+            "suggestions": crate::edge_suggest::report(app),
         })),
         "ui.triad" => {
             // Screen points of the 3D move triad's handles (x, y, z arrows and the plane square).

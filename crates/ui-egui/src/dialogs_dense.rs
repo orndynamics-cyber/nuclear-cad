@@ -192,6 +192,8 @@ pub(super) fn rows(app: &mut SolveApp, _ctx: &egui::Context, d: &mut Dialog, ui:
         input_rows(d, ui, &app.session, app.preferences.origin_plane_names);
     }
     d.sync_material(&app.session);
+    // Suggested edges that follow the picked examples' rule, under the Edges field.
+    crate::edge_suggest::rows(ui, d);
     let mut fillet_status = crate::fillet_guidance::status(app, d);
     match &mut d.kind {
         Kind::Material { index, editor } => crate::material_editor::rows(app, ui, index, editor),

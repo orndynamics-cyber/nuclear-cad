@@ -155,6 +155,7 @@ impl Tokens {
             sel_edge_rim: Color32::from_rgb(255, 196, 160),
             hover_edge: Color32::from_rgb(0, 0, 0),
             hover_edge_halo: Color32::from_rgb(203, 203, 203),
+            sel_suggest: Color32::from_rgb(0, 138, 176),
             hover_face_lift: 40,
             sel_profile: Color32::from_rgb(26, 84, 167),
             sel_profile_edge: Color32::from_rgb(47, 109, 198),
@@ -351,6 +352,7 @@ impl Tokens {
         t.timeline = Color32::from_rgb(45, 51, 59);
         t.hover = Color32::from_rgb(57, 66, 77);
         t.hover_edge_halo = Color32::from_rgb(203, 203, 203);
+        t.sel_suggest = Color32::from_rgb(40, 215, 240);
         t.origin_point = Color32::from_rgb(214, 215, 218);
         t.viewport_top = Color32::from_rgb(44, 49, 55);
         t.viewport_bottom = Color32::from_rgb(26, 29, 33);

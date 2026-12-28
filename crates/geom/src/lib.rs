@@ -27,6 +27,7 @@ mod grid;
 pub mod hlr;
 mod mesh;
 pub mod mesh_distance;
+pub mod mesh_repair;
 pub mod network;
 pub mod paper;
 mod plane;

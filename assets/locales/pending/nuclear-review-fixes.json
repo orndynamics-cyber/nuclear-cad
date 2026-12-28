@@ -1,0 +1,35 @@
+{
+  "ar": {
+    "parts.fit_failed": "تعذّر العثور على مقعد القطعة. غيّر الاختيار أو المقاس وحاول مرة أخرى."
+  },
+  "de": {
+    "parts.fit_failed": "Der Sitz des Teils konnte nicht ermittelt werden. Ändern Sie die Auswahl oder die Größe und versuchen Sie es erneut."
+  },
+  "en": {
+    "parts.fit_failed": "Couldn't work out where the part seats. Change the pick or the size and try again."
+  },
+  "en-GB": {
+    "parts.fit_failed": "Couldn't work out where the part seats. Change the pick or the size and try again."
+  },
+  "fr": {
+    "parts.fit_failed": "Impossible de déterminer l’assise de la pièce. Modifiez la sélection ou la taille, puis réessayez."
+  },
+  "he": {
+    "parts.fit_failed": "לא ניתן לקבוע היכן החלק יושב. שנה את הבחירה או את המידה ונסה שוב."
+  },
+  "ja": {
+    "parts.fit_failed": "部品の座面を特定できませんでした。選択またはサイズを変えて、もう一度お試しください。"
+  },
+  "pt-BR": {
+    "parts.fit_failed": "Não foi possível descobrir onde a peça assenta. Mude a seleção ou o tamanho e tente de novo."
+  },
+  "ru": {
+    "parts.fit_failed": "Не удалось определить посадочное место детали. Измените выбор или размер и попробуйте снова."
+  },
+  "vi": {
+    "parts.fit_failed": "Không xác định được vị trí lắp chi tiết. Hãy đổi lựa chọn hoặc kích thước rồi thử lại."
+  },
+  "zh": {
+    "parts.fit_failed": "无法确定零件的安装位置。请更改选择或尺寸后重试。"
+  }
+}

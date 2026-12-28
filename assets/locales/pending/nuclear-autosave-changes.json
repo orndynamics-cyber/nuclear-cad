@@ -1,0 +1,32 @@
+{
+  "en": {
+    "storage.autosave_changes": "Also after this many changes, once you pause (0: off)"
+  },
+  "pt-BR": {
+    "storage.autosave_changes": "Também após este número de alterações, quando você pausar (0: desligado)"
+  },
+  "ru": {
+    "storage.autosave_changes": "Также после стольких изменений, когда вы остановитесь (0: выкл.)"
+  },
+  "de": {
+    "storage.autosave_changes": "Auch nach so vielen Änderungen, sobald Sie pausieren (0: aus)"
+  },
+  "ja": {
+    "storage.autosave_changes": "この回数の変更後にも、操作が止まったときに保存 (0: オフ)"
+  },
+  "zh": {
+    "storage.autosave_changes": "在这么多次更改后、您暂停时也保存 (0: 关闭)"
+  },
+  "ko": {
+    "storage.autosave_changes": "이만큼 변경한 뒤 잠시 멈추면 저장 (0: 끔)"
+  },
+  "vi": {
+    "storage.autosave_changes": "Cũng sau chừng này thay đổi, khi bạn tạm dừng (0: tắt)"
+  },
+  "ar": {
+    "storage.autosave_changes": "وأيضًا بعد هذا العدد من التغييرات عند التوقف (0: إيقاف)"
+  },
+  "he": {
+    "storage.autosave_changes": "גם אחרי מספר שינויים זה, לאחר הפסקה קצרה (0: כבוי)"
+  }
+}

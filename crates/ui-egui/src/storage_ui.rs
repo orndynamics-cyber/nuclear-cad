@@ -319,30 +319,46 @@ fn show_versions(app: &mut SolveApp, ctx: &egui::Context) {
                 });
             }
         });
-    if let Some((command, mut params)) = act {
-        let path = app.storage.versions.as_ref().map(|v| v.path.clone()).unwrap_or_default();
-        if command != "file.version_restore" {
-            params["path"] = path.into();
-        }
-        if let Err(e) = app.run(command, params)
-            && let Some(view) = app.storage.versions.as_mut()
-        {
-            view.error = Some(e);
-        }
-        if command == "file.version_open" {
-            app.storage.versions = None;
-            app.storage.open = false;
-            app.home.open = false;
-            return;
-        }
-        if let Some(view) = app.storage.versions.as_mut() {
-            reload(view);
-        }
-        app.storage.impact = None;
+    if let Some((command, params)) = act
+        && version_action(app, command, params)
+    {
+        return;
     }
     if closed || matches!(action, ui_kit::Action::Cancel) || !reading {
         app.storage.versions = None;
     }
+}
+
+/// Run a Version History button's command (`true`: the window closed, a version opened).
+fn version_action(app: &mut SolveApp, command: &str, mut params: serde_json::Value) -> bool {
+    let path = app.storage.versions.as_ref().map(|v| v.path.clone()).unwrap_or_default();
+    if command != "file.version_restore" {
+        params["path"] = path.into();
+    }
+    // A version opens for reference in a tab of its own, as any open does: never in place of the
+    // design on screen, which may have unsaved changes.
+    if command == "file.version_open" {
+        crate::documents::prepare_open(app);
+        match app.run(command, params) {
+            Ok(_) => app.fit_view(),
+            // The window closes: the reason goes to the status line.
+            Err(e) => app.set_status(e, true),
+        }
+        app.storage.versions = None;
+        app.storage.open = false;
+        app.home.open = false;
+        return true;
+    }
+    if let Err(e) = app.run(command, params)
+        && let Some(view) = app.storage.versions.as_mut()
+    {
+        view.error = Some(e);
+    }
+    if let Some(view) = app.storage.versions.as_mut() {
+        reload(view);
+    }
+    app.storage.impact = None;
+    false
 }
 
 /// The Storage window.
@@ -446,6 +462,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     ui_kit::text(ui, crate::i18n::tr("prefs.minutes"), ui_kit::Text::Inline);
                 }
             });
+            if app.autosave_minutes > 0.0 {
+                ui.horizontal(|ui| {
+                    ui_kit::text(ui, crate::i18n::tr("storage.autosave_changes"), ui_kit::Text::Inline);
+                    ui_kit::settings_number(ui, &mut app.preferences.autosave_after_changes, 0..=1000, 1.0);
+                });
+            }
             ui_kit::text(ui, crate::i18n::tr("storage.autosave_note"), ui_kit::Text::Note("storage:autosave_note"));
             let label = if app.recoverable.is_empty() {
                 crate::i18n::tr("storage.recover").to_string()
@@ -567,6 +589,51 @@ mod tests {
     }
 
     #[test]
+    fn the_save_state_tells_saved_in_the_synced_folder_from_uploaded_and_shows_a_gone_folder_or_a_conflict() {
+        use crate::nuclear_tools::start::{refresh_save_state, saved_text};
+        let tr = |key: &str| crate::i18n::tr(key).to_string();
+        let (mut app, docs) = app_with_documents("save-state");
+        let synced = docs.join("OneDrive").join("Projects");
+        std::fs::create_dir_all(&synced).unwrap();
+        set_folder(&mut app, Some(synced.clone()), Kind::Synced);
+        wait(&mut app);
+        app.run("solid.box", serde_json::json!({"length":10,"width":10,"height":10})).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.never"), true)));
+
+        let file = synced.join("Bracket.sc");
+        crate::save_job::start(&mut app, "file.save_as", serde_json::json!({"path": file}));
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.saving"), false)), "a save under way says so");
+        crate::save_job::tick(&mut app, true);
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.synced_now"), false)), "saved to the folder, upload not claimed");
+
+        app.run("solid.box", serde_json::json!({"length":5,"width":5,"height":5})).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.unsaved"), true)));
+
+        std::fs::write(&file, b"written by another computer").unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.conflict"), true)), "the file changed elsewhere");
+
+        std::fs::remove_dir_all(&synced).unwrap();
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.unavailable"), true)), "the synced folder is gone");
+        assert!(!synced.exists(), "looking never recreates it");
+
+        // A local library never claims anything about a cloud.
+        let local = docs.join("Local");
+        std::fs::create_dir_all(&local).unwrap();
+        set_folder(&mut app, Some(local.clone()), Kind::Local);
+        wait(&mut app);
+        crate::save_job::start(&mut app, "file.save_as", serde_json::json!({"path": local.join("Bracket.sc")}));
+        crate::save_job::tick(&mut app, true);
+        refresh_save_state(&mut app);
+        assert_eq!(saved_text(&app), Some((tr("tools.saved.now"), false)));
+        std::fs::remove_dir_all(&docs).unwrap();
+    }
+
+    #[test]
     fn save_makes_a_version_autosave_does_not_and_lowering_retention_shows_its_cost() {
         let (mut app, docs) = app_with_documents("versions");
         let file = docs.join("Bracket.sc");
@@ -595,6 +662,28 @@ mod tests {
         open_versions(&mut app);
         assert_eq!(app.storage.versions.as_ref().unwrap().list.len(), 2);
         saver.discard();
+        std::fs::remove_dir_all(&docs).unwrap();
+    }
+
+    /// Opening a version for reference never replaces the design on screen: it opens in a tab
+    /// of its own, so unsaved changes stay where they were.
+    #[test]
+    fn opening_a_version_keeps_the_design_on_screen_and_its_unsaved_changes() {
+        let (mut app, docs) = app_with_documents("version-open");
+        let file = docs.join("Bracket.sc");
+        app.run("solid.box", serde_json::json!({"length":10,"width":10,"height":10})).unwrap();
+        app.run("file.save_as", serde_json::json!({"path": file, "version": "manual"})).unwrap();
+        app.run("solid.box", serde_json::json!({"length":5,"width":5,"height":5,"corner":[20,0,0],"operation":"new"})).unwrap();
+        assert!(app.session.is_dirty());
+        let features = app.session.doc.features.len();
+        open_versions(&mut app);
+        assert!(version_action(&mut app, "file.version_open", serde_json::json!({"number": 1})));
+        assert!(app.session.read_only, "the version is on screen, for reference");
+        assert_eq!(app.docs.count(), 2, "in a tab of its own");
+        crate::documents::switch(&mut app, 0);
+        assert_eq!(app.session.path.as_deref(), Some(file.to_string_lossy().as_ref()));
+        assert_eq!(app.session.doc.features.len(), features, "the unsaved change is still there");
+        assert!(app.session.is_dirty());
         std::fs::remove_dir_all(&docs).unwrap();
     }
 

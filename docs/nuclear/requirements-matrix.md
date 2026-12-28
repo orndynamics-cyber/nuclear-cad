@@ -163,6 +163,32 @@ Audit of threads, selection, Sketch exit, preselection, Cut, expressions, Combin
 | Context-sensitive M (face, edge, body) | Verified (earlier stage) | Verified | `m_on_a_face_edits_the_face_and_never_moves_its_body`, `m_on_an_edge_moves_the_edge_by_rebuilding_its_faces` |
 | Move: editable pivot, Reset Pivot, step presets, point-to-point, World/Local frame | Partial | Implemented, tested | Pivot row with Reset Pivot; edge midpoint pivot; step presets and point-to-point; Frame row (World / Local): Local turns the triad to the pivot pick (a face's normal is Z, a straight edge X, a circle's axis Z) and typed values, drags and turns go along those axes (`local_frame_follows_the_pivot_face_and_moves_along_it`) |
 
+## Audit of 2026-11-11 (final build)
+
+Every request was checked against `nuclear-integration`: the specification, the theme migration,
+the autosave correction, the language settings, the complaints plan (R1-R9, F1-F8) and the later
+feature threads. Rows that earlier sections left Partial or Missing and that are now covered:
+
+| Requirement | Status | Evidence / notes |
+|---|---|---|
+| True save states (unsaved, saving, saved in this folder, sync not verified, destination unavailable, conflict) | Implemented, tested | Status bar and tab row: "Saving…" while a save runs; "Folder unavailable: not saved" when the design's folder is gone; "Conflict: the file changed elsewhere" when another program or computer wrote it; in a synced library "Saved to the synced folder N min ago · upload not checked" (Nuclear sees the folder, never claims the upload). The file is looked at every 3 s, metadata only. `the_save_state_tells_saved_in_the_synced_folder_from_uploaded_and_shows_a_gone_folder_or_a_conflict` |
+| Destination unavailable does not destroy work; conflict detection on return | Implemented, tested | Same test; recovery checkpoints stay local; Save offers Keep Both (conflict copy) |
+| R4: animated tooltips | Implemented, tested | `tool_animation.rs`: a looping picture under the help of Extrude, Press Pull, Offset Face, Fillet, Chamfer, Shell, Hole, Draft, Move, Mirror, both Patterns, Revolve and Combine, in theme colours |
+| Windows portable build | Implemented | GitLab `windows` job (MSVC) and a cross-built x86_64-pc-windows-gnu folder for direct delivery |
+| macOS build | Blocked | Needs a macOS runner: GitLab Free has none; register an own Mac with the tag `macos` or use Premium |
+| Thread root/crest radii, tolerance classes | Missing (kernel limitation) | Unchanged |
+
+## Audit of 2026-11-13 (tools, save system, performance)
+
+| Requirement | Status | Evidence / notes |
+|---|---|---|
+| Every modelling tool works in every scenario, several times | Implemented, tested | Tool matrix: 171 cases x 3 rounds (extrude, revolve, fillet, chamfer, shell, press pull, offset face, draft, move, combine, sweep, loft, primitives), each checking validity, volume, undo/redo and save/reopen. `tool_matrix_tests::tool_matrix`; study in `tool-study.md` |
+| Shell with no open face (hollow) | Implemented, tested | `solid.shell` with a body and no faces; matrix cases `shell hollow*` |
+| Extrude / Revolve into a new component | Implemented, tested | `new_component_puts_the_new_bodies_in_a_component_of_their_own` |
+| Save never replaces the file with bytes that would not open | Implemented, tested | `write_bytes` opens the bytes in memory first; `save-system.md` |
+| Fewer writes per Ctrl+S in a synced folder | Implemented, tested | `.bak` only when the old file is not already the newest version: about 2x the design instead of 3x. `a_versioned_save_keeps_a_bak_only_of_what_no_version_holds` |
+| Recovery checkpoint after N changes | Implemented, tested | Storage > "Also after N changes" (default 10, 0 = off), once the work pauses 2 s. `a_checkpoint_follows_enough_changes_once_the_work_pauses` |
+
 ## 21. Acceptance tests covered so far
 
 | # | Test | Status |
