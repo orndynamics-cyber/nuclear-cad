@@ -2811,6 +2811,40 @@ fn auto_operation(app: &SolveApp, d: &mut Dialog) {
     }
 }
 
+/// An operation picked by hand points the extrude where it can work, as long as the direction
+/// was never set by hand: a Cut (or Intersect) aimed away from every body turns into the
+/// material when the other side has some. Without this, a Cut picked for a profile on a top
+/// face went up into the air and took nothing away.
+fn aim_picked_operation(app: &SolveApp, d: &mut Dialog, op_picked: bool) {
+    let Kind::Extrude { direction, operation, smart, thin: false, .. } = &d.kind else { return };
+    // Preferences › Design › "Choose the operation automatically" off keeps the direction as it was.
+    // An extrude being edited keeps its saved direction unless its operation is picked anew.
+    let edit_pick = d.editing.is_some() && op_picked;
+    if !app.preferences.auto_operation
+        || (smart.manual_dir && !edit_pick)
+        || *direction >= 2
+        || (d.editing.is_some() && !op_picked)
+        || to_object_on(&d.inputs)
+    {
+        return;
+    }
+    if !matches!(OPS.get(*operation).copied(), Some("cut" | "intersect")) {
+        return;
+    }
+    let Some(params) = dialog_commands(app, d).ok().and_then(|c| c.into_iter().next()).map(|(_, p)| p) else { return };
+    let probe = |p: &Value| solidcraft_engine::auto_operation(&app.session, p);
+    let mut flipped = params.clone();
+    let other = if *direction == 0 { 1 } else { 0 };
+    flipped["direction"] = json!(DIRS.get(other).copied().unwrap_or("positive"));
+    if probe(&params) != Some("cut")
+        && probe(&flipped) == Some("cut")
+        && let Kind::Extrude { direction, smart, .. } = &mut d.kind
+    {
+        *direction = other;
+        smart.latch = None;
+    }
+}
+
 /// The one-side direction a new extrude takes for its first pick: toward the side of a sketch
 /// profile (or curve) the camera looks from; None for picks that keep their own way.
 fn picked_side(app: &SolveApp, d: &Dialog, first: &Sel) -> Option<usize> {
@@ -2905,6 +2939,17 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     sync_reach(app, &mut d);
+    // A Cut picked by hand, then or before the profiles, goes where there is material to cut.
+    let op_picked = ctx.data(|m| m.get_temp::<bool>(crate::op_auto::picked_id())).unwrap_or(false);
+    let new_picks = matches!(&d.kind, Kind::Extrude { auto_op: false, smart, .. }
+        if d.inputs.first().map(|i| i.items.as_slice()).unwrap_or_default() != smart.picked.as_slice());
+    if op_picked || new_picks {
+        // Settle the direction for the new picks first, then aim the Cut.
+        if new_picks {
+            auto_operation(app, &mut d);
+        }
+        aim_picked_operation(app, &mut d, op_picked);
+    }
     auto_operation(app, &mut d);
     crate::op_auto::update(app, &mut d, ctx);
     d.sync_thread(&app.session);
@@ -3953,6 +3998,18 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
                 common["taper"] = json!(taper);
             }
             put(&mut common, &[("start_offset", start)]);
+            // A new Cut takes away from every shown body its tool meets, in any component, as
+            // Fusion's does; a Join that meets none of the active component's bodies joins the
+            // body it does meet (Preferences › Design › "Choose the operation automatically").
+            // An edit reaches out only when its operation is changed: re-OKing an old extrude
+            // keeps the scope it was made with.
+            let changed_op = d.editing.and_then(|(id, _)| s.doc.feature(id)).is_some_and(|f| match &f.kind {
+                FeatureKind::Extrude { operation: old, .. } => OPS.get(*operation).and_then(|o| Operation::parse(o)) != Some(*old),
+                _ => false,
+            });
+            if (d.editing.is_none() || changed_op) && app.preferences.auto_operation && matches!(OPS.get(*operation).copied(), Some("cut" | "join")) {
+                common["reach"] = json!("meets");
+            }
             if *all {
                 common["through_all"] = json!(true);
             }

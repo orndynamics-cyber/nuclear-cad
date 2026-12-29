@@ -2404,3 +2404,47 @@ fn align_takes_both_ends_where_they_are_shown_across_placed_components() {
     assert!(near(a.min.z, 8.0) && near(a.max.z, 16.0), "on B's top, not across it: {a:?}");
     assert!(near(0.5 * (a.min.x + a.max.x), 60.0) && near(0.5 * (a.min.y + a.max.y), 15.0), "centred on the picked point: {a:?}");
 }
+
+/// A design laid out as an imported assembly: component Gun with its own body `Frame`, and a
+/// child component Rail with `Bar` and moved component Sight with `Post`. A rod sketched in Gun
+/// runs through `Bar` and `Post` but not `Frame`. With `reach: meets` (the extrude window), a
+/// Cut takes the rod's hole out of both parts in the other components, as Fusion's does, and a
+/// Join adds the rod to `Bar` instead of leaving a loose piece inside `Frame`. Without it the
+/// old scope holds.
+#[test]
+fn reach_meets_cuts_and_joins_bodies_of_other_components() {
+    let setup = || {
+        let mut s = Session::default();
+        let gun = run(&mut s, "component.create", json!({"name": "Gun"}));
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [-50, 0, 0], "body_name": "Frame"}));
+        run(&mut s, "component.create", json!({"name": "Rail"}));
+        run(&mut s, "solid.box", json!({"length": 20, "width": 10, "height": 10, "corner": [0, 0, 0], "body_name": "Bar"}));
+        run(&mut s, "component.activate", json!({"component": gun["component"]}));
+        let sight = run(&mut s, "component.create", json!({"name": "Sight", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [0, 0, 0], "body_name": "Post"}));
+        run(&mut s, "component.activate", json!({"component": gun["component"]}));
+        run(&mut s, "occurrence.move", json!({"occurrence": sight["occurrence"], "translate": [40, 0, 0]}));
+        run(&mut s, "component.capture_position", json!({}));
+        // The rod: a 4 x 4 square on YZ at (y 3..7, z 3..7), along +X from x = 0 to 60.
+        run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [3, 3], "p1": [7, 7]}));
+        run(&mut s, "sketch.finish", json!({}));
+        s
+    };
+    let volume = |s: &Session, name: &str| solidcraft_kernel::measure(&s.model.state().body(name).unwrap().body).unwrap().volume;
+    let mut s = setup();
+    run(&mut s, "solid.extrude", json!({"distance": 60, "operation": "cut", "reach": "meets"}));
+    assert!((volume(&s, "Bar") - (2000. - 320.)).abs() < 1e-6, "Bar {}", volume(&s, "Bar"));
+    assert!((volume(&s, "Post") - (1000. - 160.)).abs() < 1e-6, "Post {}", volume(&s, "Post"));
+    assert!((volume(&s, "Frame") - 1000.).abs() < 1e-6);
+    let mut s = setup();
+    run(&mut s, "solid.extrude", json!({"distance": 60, "operation": "join", "reach": "meets"}));
+    // The rod joins Bar, the first body it meets, and stays out of Frame and Post's component.
+    assert!((volume(&s, "Frame") - 1000.).abs() < 1e-6, "Frame {}", volume(&s, "Frame"));
+    assert!((volume(&s, "Bar") - (2000. + 960. - 320.)).abs() < 1e-6, "Bar {}", volume(&s, "Bar"));
+    assert!((volume(&s, "Post") - 1000.).abs() < 1e-6);
+    // Without `reach`, a join meeting none of Gun's bodies still goes into Frame, as before.
+    let mut s = setup();
+    run(&mut s, "solid.extrude", json!({"distance": 60, "operation": "join"}));
+    assert!((volume(&s, "Bar") - 2000.).abs() < 1e-6);
+}

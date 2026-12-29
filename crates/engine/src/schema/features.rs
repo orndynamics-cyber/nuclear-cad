@@ -148,6 +148,11 @@ pub struct ExtrudeParams {
     /// The bodies taking part; overrides the default scope.
     #[serde(default)]
     pub participants: Option<StringList>,
+    /// `"meets"`: with no `targets` or `participants`, a cut takes away from every shown body its
+    /// tool meets, in any component, and a join that meets none of the active component's bodies
+    /// joins the bodies it does meet (one component's). The extrude window sends it.
+    #[serde(default)]
+    pub reach: Option<String>,
     /// The feature's name in the timeline.
     #[serde(default)]
     pub name: Option<String>,
