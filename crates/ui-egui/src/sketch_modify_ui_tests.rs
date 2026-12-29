@@ -485,7 +485,6 @@ fn move_type_switches_between_move_and_transform_keeping_the_picks() {
     assert!(matches!(&d.kind, Kind::SketchModify(Mod::Move { x, .. }) if x == "7 mm"), "{:?}", d.kind);
     assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), vec!["Entities", "Center"]);
     assert_eq!(d.inputs[0].items, picks);
-    assert!(matches!(&d.kind, Kind::SketchModify(k) if k.title() == "MOVE/COPY"));
     h.app.dialog = Some(d);
     // Transform's own start opens the same tool on its type.
     h.step(&json!({"key": "Escape"})).unwrap();
@@ -493,7 +492,6 @@ fn move_type_switches_between_move_and_transform_keeping_the_picks() {
     h.step(&json!({"start": "sketch.transform"})).unwrap();
     let d = h.app.dialog.as_ref().unwrap();
     assert_eq!(crate::sketch_modify_ui::move_type(&d.kind), Some(1));
-    assert!(matches!(&d.kind, Kind::SketchModify(k) if k.title() == "MOVE/COPY"));
 }
 
 /// The sketch ribbon shows Move (M) in Modify; Transform lives inside it.

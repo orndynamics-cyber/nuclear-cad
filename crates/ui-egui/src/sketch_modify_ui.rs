@@ -149,8 +149,7 @@ impl Mod {
             Mod::Offset { .. } => "OFFSET",
             Mod::Mirror => "MIRROR",
             Mod::Move { .. } => "MOVE/COPY",
-            // One tool with two types: the window keeps its name when the type changes.
-            Mod::Transform { .. } => "MOVE/COPY",
+            Mod::Transform { .. } => "TRANSFORM",
             Mod::PatternRect { .. } => "RECTANGULAR PATTERN",
             Mod::PatternCirc { .. } => "CIRCULAR PATTERN",
             Mod::Corner { chamfer: false, .. } => "FILLET",
