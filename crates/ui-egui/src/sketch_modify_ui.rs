@@ -135,7 +135,12 @@ pub enum Mod {
 
 impl Mod {
     pub fn previews(&self) -> bool {
-        matches!(self, Self::Mirror | Self::PatternRect { .. } | Self::PatternCirc { .. } | Self::Offset { .. } | Self::Corner { .. })
+        // Move shows the entities where OK would leave them while the values are typed or the
+        // arrows dragged; Transform draws its own, with its handles.
+        matches!(
+            self,
+            Self::Mirror | Self::Move { .. } | Self::PatternRect { .. } | Self::PatternCirc { .. } | Self::Offset { .. } | Self::Corner { .. }
+        )
     }
 
     pub fn title(&self) -> &'static str {
@@ -248,6 +253,55 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     };
     let i = inputs(&k);
     Some((Kind::SketchModify(k), i))
+}
+
+/// The sketch Move tool's two types, in its Move Type row. Move comes first and is what the
+/// tool (and its M key) opens with: the picked entities move along the sketch's axes and turn,
+/// optionally as a copy. Transform scales, turns and moves them as one with handles on the
+/// canvas; `sketch.transform` (G) opens the same window on that type.
+pub const MOVE_TYPES: [&str; 2] = ["Move", "Transform"];
+
+/// Which of [`MOVE_TYPES`] a window is, if it is the sketch Move tool at all.
+pub(crate) fn move_type(k: &Kind) -> Option<usize> {
+    match k {
+        Kind::SketchModify(Mod::Move { .. }) => Some(0),
+        Kind::SketchModify(Mod::Transform { .. }) => Some(1),
+        _ => None,
+    }
+}
+
+/// The Move Type row above the sketch Move tool's inputs.
+pub fn type_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
+    let Some(current) = move_type(&d.kind) else { return };
+    let mut chosen = current;
+    ui_kit::choice_row(ui, "Move Type", "sketch_move_type", &mut chosen, &MOVE_TYPES);
+    if chosen != current {
+        switch_type(app, d, chosen);
+    }
+}
+
+/// Change the sketch Move tool to type `ty` (an index of [`MOVE_TYPES`]). The picked entities
+/// stay picked, and the distances and the angle typed so far carry over: both types read them
+/// as how far the entities move along the sketch's x and y and how far they turn.
+pub fn switch_type(app: &SolveApp, d: &mut Dialog, ty: usize) {
+    if move_type(&d.kind).is_none_or(|current| current == ty) {
+        return;
+    }
+    let Some((Kind::SketchModify(mut next), mut inputs)) = start(app, if ty == 1 { "sketch.transform" } else { "sketch.move" }) else { return };
+    if let Kind::SketchModify(Mod::Move { x, y, angle, .. } | Mod::Transform { x, y, angle, .. }) = &d.kind {
+        let (from_x, from_y, from_angle) = (x.clone(), y.clone(), angle.clone());
+        if let Mod::Move { x, y, angle, .. } | Mod::Transform { x, y, angle, .. } = &mut next {
+            (*x, *y, *angle) = (from_x, from_y, from_angle);
+        }
+    }
+    let entities = d.inputs.first().map(|i| i.items.clone()).unwrap_or_default();
+    if let Some(first) = inputs.first_mut() {
+        first.items = entities;
+    }
+    d.kind = Kind::SketchModify(next);
+    d.inputs = inputs;
+    d.active = d.active.min(d.inputs.len().saturating_sub(1));
+    d.error = None;
 }
 
 /// Sketch modify inputs accept only the sketch being edited. Origin axes remain valid
@@ -696,6 +750,10 @@ fn pattern_dir(app: &SolveApp, d: &Dialog) -> Option<Vec2> {
 /// (#2462): the picked second direction, the one an edited pattern was made with, or square to
 /// the first, as the command does.
 pub fn arrow2(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
+    // Move's Y Distance grows along the sketch's own y axis, beside the X Distance arrow.
+    if matches!(d.kind, Kind::SketchModify(Mod::Move { .. })) {
+        return app.session.world_state().sketch(app.session.active_sketch?).and_then(|ss| ss.plane.y.normalized());
+    }
     let Kind::SketchModify(Mod::PatternRect { alignment2, reversed2, .. }) = &d.kind else { return None };
     let plane = app.session.world_state().sketch(app.session.active_sketch?)?.plane;
     let dir = match d.inputs.get(2).and_then(|i| i.items.first()) {

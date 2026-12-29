@@ -1,0 +1,92 @@
+{
+  "ar": {
+    "click profiles in the view": "انقر على المقاطع في العرض",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "انقر على محور أو خط رسم أو حافة مستقيمة أو دائرية أو وجه أسطواني",
+    "click edges or faces": "انقر على الحواف أو الأوجه",
+    "click an axis or sketch line": "انقر على محور أو خط رسم",
+    "click sketch lines": "انقر على خطوط الرسم",
+    "click sketch points": "انقر على نقاط الرسم",
+    "click bodies": "انقر على الأجسام",
+    "click faces": "انقر على الأوجه"
+  },
+  "en": {
+    "click profiles in the view": "click profiles in the view",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "click an axis, a sketch line, a straight or circular edge, or a cylinder face",
+    "click edges or faces": "click edges or faces",
+    "click an axis or sketch line": "click an axis or sketch line",
+    "click sketch lines": "click sketch lines",
+    "click sketch points": "click sketch points",
+    "click bodies": "click bodies",
+    "click faces": "click faces"
+  },
+  "en-GB": {
+    "click profiles in the view": "click profiles in the view",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "click an axis, a sketch line, a straight or circular edge, or a cylinder face",
+    "click edges or faces": "click edges or faces",
+    "click an axis or sketch line": "click an axis or sketch line",
+    "click sketch lines": "click sketch lines",
+    "click sketch points": "click sketch points",
+    "click bodies": "click bodies",
+    "click faces": "click faces"
+  },
+  "he": {
+    "click profiles in the view": "לחץ על פרופילים בתצוגה",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "לחץ על ציר, קו סקיצה, קצה ישר או מעגלי, או פאה גלילית",
+    "click edges or faces": "לחץ על קצוות או פאות",
+    "click an axis or sketch line": "לחץ על ציר או קו סקיצה",
+    "click sketch lines": "לחץ על קווי סקיצה",
+    "click sketch points": "לחץ על נקודות סקיצה",
+    "click bodies": "לחץ על גופים",
+    "click faces": "לחץ על פאות"
+  },
+  "ja": {
+    "click profiles in the view": "ビューでプロファイルをクリック",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "軸、スケッチ線、直線または円形のエッジ、または円筒面をクリック",
+    "click edges or faces": "エッジまたは面をクリック",
+    "click an axis or sketch line": "軸またはスケッチ線をクリック",
+    "click sketch lines": "スケッチ線をクリック",
+    "click sketch points": "スケッチ点をクリック",
+    "click bodies": "ボディをクリック",
+    "click faces": "面をクリック"
+  },
+  "pt-BR": {
+    "click profiles in the view": "clique em perfis na vista",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "clique em um eixo, uma linha de esboço, uma aresta reta ou circular, ou uma face cilíndrica",
+    "click edges or faces": "clique em arestas ou faces",
+    "click an axis or sketch line": "clique em um eixo ou linha de esboço",
+    "click sketch lines": "clique em linhas de esboço",
+    "click sketch points": "clique em pontos do esboço",
+    "click bodies": "clique em corpos",
+    "click faces": "clique em faces"
+  },
+  "ru": {
+    "click profiles in the view": "щёлкните профили на виде",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "щёлкните ось, линию эскиза, прямое или круговое ребро или цилиндрическую грань",
+    "click edges or faces": "щёлкните рёбра или грани",
+    "click an axis or sketch line": "щёлкните ось или линию эскиза",
+    "click sketch lines": "щёлкните линии эскиза",
+    "click sketch points": "щёлкните точки эскиза",
+    "click bodies": "щёлкните тела",
+    "click faces": "щёлкните грани"
+  },
+  "vi": {
+    "click profiles in the view": "nhấp vào biên dạng trong khung nhìn",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "nhấp vào trục, đường phác thảo, cạnh thẳng hoặc tròn, hoặc mặt trụ",
+    "click edges or faces": "nhấp vào cạnh hoặc mặt",
+    "click an axis or sketch line": "nhấp vào trục hoặc đường phác thảo",
+    "click sketch lines": "nhấp vào đường phác thảo",
+    "click sketch points": "nhấp vào điểm phác thảo",
+    "click bodies": "nhấp vào khối",
+    "click faces": "nhấp vào mặt"
+  },
+  "zh": {
+    "click profiles in the view": "在视图中单击轮廓",
+    "click an axis, a sketch line, a straight or circular edge, or a cylinder face": "单击轴、草图线、直线或圆形边，或圆柱面",
+    "click edges or faces": "单击边或面",
+    "click an axis or sketch line": "单击轴或草图线",
+    "click sketch lines": "单击草图线",
+    "click sketch points": "单击草图点",
+    "click bodies": "单击实体",
+    "click faces": "单击面"
+  }
+}

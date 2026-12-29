@@ -2302,6 +2302,10 @@ fn placement_row(d: &mut Dialog, ui: &mut egui::Ui, app: &SolveApp) {
         crate::dialogs_move::type_row(app, d, ui);
         return;
     }
+    if crate::sketch_modify_ui::move_type(&d.kind).is_some() {
+        crate::sketch_modify_ui::type_row(app, d, ui);
+        return;
+    }
     let current = match d.kind {
         Kind::PatternRect { .. } => Some(0),
         Kind::PatternCirc { .. } => Some(1),
