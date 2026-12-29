@@ -443,6 +443,71 @@ fn the_x_distance_gets_a_drag_arrow_along_the_sketch_x_axis() {
     assert!((dir - x).len() < 1e-9, "{dir:?} is not the sketch x axis {x:?}");
 }
 
+#[test]
+fn the_y_distance_gets_its_own_arrow_and_the_move_previews() {
+    let mut h = rectangle();
+    h.step(&json!({"start": "sketch.move"})).unwrap();
+    let picks: Vec<Sel> = curve_ids(&h).iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: None }).collect();
+    h.app.dialog.as_mut().unwrap().inputs[0].items = picks;
+    let sid = h.app.session.active_sketch.unwrap();
+    let y = h.app.session.world_state().sketch(sid).unwrap().plane.y;
+    let d = h.app.dialog.as_ref().unwrap();
+    let dir = crate::sketch_modify_ui::arrow2(&h.app, d).expect("Y Distance has a direction to drag along");
+    assert!((dir - y).len() < 1e-9, "{dir:?} is not the sketch y axis {y:?}");
+    assert!(d.previews(), "the moved entities are drawn while the values change");
+}
+
+/// Move and Transform are one tool: the Move Type row switches between them, the picks and the
+/// typed distances and angle stay, and Transform (G) opens the same window on its own type.
+#[test]
+fn move_type_switches_between_move_and_transform_keeping_the_picks() {
+    let mut h = rectangle();
+    h.step(&json!({"start": "sketch.move"})).unwrap();
+    let picks: Vec<Sel> = curve_ids(&h).iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: None }).collect();
+    {
+        let d = h.app.dialog.as_mut().unwrap();
+        d.inputs[0].items = picks.clone();
+        d.kind = Kind::SketchModify(Mod::Move { x: "7 mm".into(), y: "3 mm".into(), angle: "15 deg".into(), copy: false });
+    }
+    assert_eq!(h.app.dialog.as_ref().map(|d| crate::sketch_modify_ui::move_type(&d.kind)), Some(Some(0)), "Move is the main type");
+    let mut d = h.app.dialog.take().unwrap();
+    crate::sketch_modify_ui::switch_type(&h.app, &mut d, 1);
+    match &d.kind {
+        Kind::SketchModify(Mod::Transform { x, y, angle, factor, .. }) => {
+            assert_eq!((x.as_str(), y.as_str(), angle.as_str(), factor.as_str()), ("7 mm", "3 mm", "15 deg", "1"));
+        }
+        other => panic!("not Transform: {other:?}"),
+    }
+    assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), vec!["Entities"]);
+    assert_eq!(d.inputs[0].items, picks);
+    assert_eq!(d.active, 0);
+    crate::sketch_modify_ui::switch_type(&h.app, &mut d, 0);
+    assert!(matches!(&d.kind, Kind::SketchModify(Mod::Move { x, .. }) if x == "7 mm"), "{:?}", d.kind);
+    assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), vec!["Entities", "Center"]);
+    assert_eq!(d.inputs[0].items, picks);
+    assert!(matches!(&d.kind, Kind::SketchModify(k) if k.title() == "MOVE/COPY"));
+    h.app.dialog = Some(d);
+    // Transform's own start opens the same tool on its type.
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.settle();
+    h.step(&json!({"start": "sketch.transform"})).unwrap();
+    let d = h.app.dialog.as_ref().unwrap();
+    assert_eq!(crate::sketch_modify_ui::move_type(&d.kind), Some(1));
+    assert!(matches!(&d.kind, Kind::SketchModify(k) if k.title() == "MOVE/COPY"));
+}
+
+/// The sketch ribbon shows Move (M) in Modify; Transform lives inside it.
+#[test]
+fn the_sketch_ribbon_shows_move_and_m_reaches_it() {
+    let ids: Vec<&str> =
+        crate::workspace::SECTIONS.iter().filter(|s| s.tab == "SKETCH" && s.panel == "MODIFY").flat_map(|s| s.ids.iter().copied()).collect();
+    let at = ids.iter().position(|id| *id == "sketch.move").expect("Move is on the sketch ribbon");
+    let promoted = crate::workspace::SECTIONS.iter().find(|s| s.tab == "SKETCH" && s.panel == "MODIFY").map_or(0, |s| s.promoted);
+    assert!(at < promoted, "Move is shown, not folded away");
+    assert!(!ids.contains(&"sketch.transform"), "Transform is a type of Move");
+    assert_eq!(solidcraft_engine::find_command("sketch.move").and_then(|c| c.shortcut), Some("M"));
+}
+
 /// A sketch holding one circle, with the window for `cmd` open on it.
 fn open(cmd: &str) -> (crate::scenario::Harness, String) {
     let mut h = crate::scenario::Harness::new();

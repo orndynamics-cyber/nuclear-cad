@@ -595,7 +595,7 @@
   ],
   "sketch.move": [
     "Escolha entidades do esboço e arraste ou digite quanto mover ou girar.",
-    "Ligue Copiar para deixar os originais no lugar.",
+    "Ligue Criar cópia para manter os originais. Tipo de movimento: Transformar também muda a escala.",
     "Restrições nas entidades movidas podem puxá-las de volta. Remova as que bloqueiam o movimento.",
     "Só entidades do esboço ativo podem ser movidas."
   ],

@@ -595,7 +595,7 @@
   ],
   "sketch.move": [
     "Pick sketch entities and drag or type how far to move or turn them.",
-    "Turn on Copy to leave the originals in place.",
+    "Turn on Create Copy to keep the originals. Move Type: Transform also scales.",
     "Constraints on moved entities may pull them back. Remove those that block the move.",
     "Only the active sketch's entities can be moved."
   ],
