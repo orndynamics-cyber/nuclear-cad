@@ -2817,7 +2817,8 @@ fn auto_operation(app: &SolveApp, d: &mut Dialog) {
 /// face went up into the air and took nothing away.
 fn aim_picked_operation(app: &SolveApp, d: &mut Dialog) {
     let Kind::Extrude { direction, operation, smart, thin: false, .. } = &d.kind else { return };
-    if smart.manual_dir || *direction >= 2 || d.editing.is_some() || to_object_on(&d.inputs) {
+    // Preferences › Design › "Choose the operation automatically" off keeps the direction as it was.
+    if !app.preferences.auto_operation || smart.manual_dir || *direction >= 2 || d.editing.is_some() || to_object_on(&d.inputs) {
         return;
     }
     if !matches!(OPS.get(*operation).copied(), Some("cut" | "intersect")) {
