@@ -2811,6 +2811,32 @@ fn auto_operation(app: &SolveApp, d: &mut Dialog) {
     }
 }
 
+/// An operation picked by hand points the extrude where it can work, as long as the direction
+/// was never set by hand: a Cut (or Intersect) aimed away from every body turns into the
+/// material when the other side has some. Without this, a Cut picked for a profile on a top
+/// face went up into the air and took nothing away.
+fn aim_picked_operation(app: &SolveApp, d: &mut Dialog) {
+    let Kind::Extrude { direction, operation, smart, thin: false, .. } = &d.kind else { return };
+    if smart.manual_dir || *direction >= 2 || d.editing.is_some() || to_object_on(&d.inputs) {
+        return;
+    }
+    if !matches!(OPS.get(*operation).copied(), Some("cut" | "intersect")) {
+        return;
+    }
+    let Some(params) = dialog_commands(app, d).ok().and_then(|c| c.into_iter().next()).map(|(_, p)| p) else { return };
+    let probe = |p: &Value| solidcraft_engine::auto_operation(&app.session, p);
+    let mut flipped = params.clone();
+    let other = if *direction == 0 { 1 } else { 0 };
+    flipped["direction"] = json!(DIRS.get(other).copied().unwrap_or("positive"));
+    if probe(&params) != Some("cut")
+        && probe(&flipped) == Some("cut")
+        && let Kind::Extrude { direction, smart, .. } = &mut d.kind
+    {
+        *direction = other;
+        smart.latch = None;
+    }
+}
+
 /// The one-side direction a new extrude takes for its first pick: toward the side of a sketch
 /// profile (or curve) the camera looks from; None for picks that keep their own way.
 fn picked_side(app: &SolveApp, d: &Dialog, first: &Sel) -> Option<usize> {
@@ -2905,6 +2931,17 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     sync_reach(app, &mut d);
+    // A Cut picked by hand, then or before the profiles, goes where there is material to cut.
+    let op_picked = ctx.data(|m| m.get_temp::<bool>(crate::op_auto::picked_id())).unwrap_or(false);
+    let new_picks = matches!(&d.kind, Kind::Extrude { auto_op: false, smart, .. }
+        if d.inputs.first().map(|i| i.items.as_slice()).unwrap_or_default() != smart.picked.as_slice());
+    if op_picked || new_picks {
+        // Settle the direction for the new picks first, then aim the Cut.
+        if new_picks {
+            auto_operation(app, &mut d);
+        }
+        aim_picked_operation(app, &mut d);
+    }
     auto_operation(app, &mut d);
     crate::op_auto::update(app, &mut d, ctx);
     d.sync_thread(&app.session);

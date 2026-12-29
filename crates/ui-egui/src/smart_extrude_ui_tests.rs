@@ -243,3 +243,83 @@ fn pulling_a_face_down_into_the_body_cuts() {
     h.frames(4);
     assert_eq!(state(&h).1, CUT, "pushed into the box: Cut");
 }
+
+/// Extrude from the window with the operation picked by hand, as the menu does.
+fn extrude_by_hand(h: &mut Harness, at: [f64; 3], op: usize, distance: &str) {
+    h.step(&json!({"start":"solid.extrude"})).unwrap();
+    h.frames(2);
+    if h.app.dialog.as_ref().is_some_and(|d| d.inputs[0].items.is_empty()) {
+        h.step(&json!({"click":{"world":at}})).unwrap();
+        h.frames(2);
+    }
+    if let Some(Dialog { kind: Kind::Extrude { operation, auto_op, distance: dist, .. }, .. }) = &mut h.app.dialog {
+        *operation = op;
+        *auto_op = false;
+        *dist = distance.into();
+    }
+    // As the Operation menu does when a choice is made in it.
+    h.ctx.data_mut(|m| m.insert_temp(crate::op_auto::picked_id(), true));
+    h.frames(3);
+    h.step(&json!({"key":"Enter"})).unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "{:?} {:?}", h.app.status, h.app.dialog.as_ref().map(|d| d.error.clone()));
+}
+
+fn body_volumes(h: &Harness) -> Vec<(String, f64)> {
+    let st = h.app.session.world_state();
+    st.bodies.iter().map(|b| (b.name.clone(), solidcraft_engine::doc::kernel::measure(&b.body).unwrap().volume)).collect()
+}
+
+fn sketch_rect(h: &mut Harness, z: f64, p0: [f64; 2], p1: [f64; 2]) {
+    h.app.run("sketch.create", json!({"plane":{"origin":[0,0,z],"x_dir":[1,0,0],"y_dir":[0,1,0]}})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":p0,"p1":p1})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("select.clear", json!({})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"home"}})).unwrap();
+    h.step(&json!({"call":"ui.view","params":{"view":"fit"}})).unwrap();
+    h.settle();
+}
+
+/// Cut takes away everything inside its tool, from every body it meets (as Fusion's does):
+/// two boxes side by side, one strip cut across both from the top.
+#[test]
+fn a_cut_by_hand_takes_from_every_body_it_meets() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[30,0,0],"operation":"new"})).unwrap();
+    sketch_rect(&mut h, 10.0, [10.0, 5.0], [40.0, 15.0]);
+    extrude_by_hand(&mut h, [25.0, 10.0, 10.0], CUT, "-5");
+    let v = body_volumes(&h);
+    assert_eq!(v.len(), 2, "{v:?}");
+    for (name, vol) in &v {
+        assert!((vol - (4000.0 - 500.0)).abs() < 1e-6, "{name}: {vol} ({v:?})");
+    }
+}
+
+/// Join adds the tool to the body it overlaps: a box, then a block sketched on the floor
+/// half inside it and joined.
+#[test]
+fn a_join_by_hand_grows_the_body_it_overlaps() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    sketch_rect(&mut h, 0.0, [10.0, 5.0], [30.0, 15.0]);
+    extrude_by_hand(&mut h, [25.0, 10.0, 0.0], JOIN, "10");
+    let v = body_volumes(&h);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!((v[0].1 - (4000.0 + 1000.0)).abs() < 1e-6, "{v:?}");
+}
+
+/// Cut picked from the menu for a profile on a top face: the extrude pointed up, out of the
+/// part, and the cut took nothing away. Now it turns into the material and makes the hole.
+#[test]
+fn a_cut_picked_on_a_top_face_goes_into_the_part() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0]})).unwrap();
+    sketch_rect(&mut h, 10.0, [5.0, 5.0], [15.0, 15.0]);
+    extrude_by_hand(&mut h, [10.0, 10.0, 10.0], CUT, "4");
+    let v = body_volumes(&h);
+    assert!((v[0].1 - (4000.0 - 400.0)).abs() < 1e-6, "a 4 mm deep pocket: {v:?}");
+}
