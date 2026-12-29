@@ -503,3 +503,49 @@ fn two_sides_with_all_shows_distance_2_and_reverse_swaps_the_sides() {
     h.step(&json!({"widget":"OK"})).unwrap();
     assert_eq!(extent(&h), e);
 }
+
+/// Changing a saved extrude's operation to Cut in the editor cuts (reported from a real design):
+/// a square on a box's top saved as a Join going up turns into the box when Cut is picked, and a
+/// rod saved as a Join in a top component that holds a body of its own cuts the part of a child
+/// component it runs through.
+#[test]
+fn an_edit_to_cut_reaches_into_the_part_and_other_components() {
+    let edit_to_cut = |h: &mut Harness| {
+        h.step(&json!({"call":"ui.editFeature","params":{"feature":"Tab"}})).unwrap();
+        h.frames(8);
+        if let Some(crate::dialogs::Dialog { kind: crate::dialogs::Kind::Extrude { operation, auto_op, .. }, .. }) = &mut h.app.dialog {
+            *operation = 2;
+            *auto_op = false;
+        }
+        h.ctx.data_mut(|m| m.insert_temp(crate::op_auto::picked_id(), true));
+        h.frames(3);
+        h.step(&json!({"key":"Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+    };
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length":20,"width":20,"height":10,"corner":[0,0,0],"body_name":"Block"})).unwrap();
+    h.app.run("sketch.create", json!({"plane":{"origin":[0,0,10],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Top"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[5,5],"p1":[15,15]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("solid.extrude", json!({"sketch":"Top","distance":4,"operation":"join","name":"Tab"})).unwrap();
+    h.frames(4);
+    edit_to_cut(&mut h);
+    assert!((volume(&h, "Block") - (4000.0 - 400.0)).abs() < 1e-6, "a 4 mm pocket: {}", volume(&h, "Block"));
+
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let gun = h.app.run("component.create", json!({"name":"Gun"})).unwrap();
+    h.app.run("solid.box", json!({"length":10,"width":10,"height":10,"corner":[-50,0,0],"body_name":"Frame"})).unwrap();
+    h.app.run("component.create", json!({"name":"Rail"})).unwrap();
+    h.app.run("solid.box", json!({"length":20,"width":10,"height":10,"corner":[0,0,0],"body_name":"Bar"})).unwrap();
+    h.app.run("component.activate", json!({"component":gun["component"]})).unwrap();
+    h.app.run("sketch.create", json!({"plane":"YZ","name":"Rod"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[3,3],"p1":[7,7]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("solid.extrude", json!({"sketch":"Rod","distance":60,"operation":"join","name":"Tab"})).unwrap();
+    h.frames(4);
+    edit_to_cut(&mut h);
+    assert!((volume(&h, "Bar") - (2000.0 - 320.0)).abs() < 1e-6, "the rod's hole through Bar: {}", volume(&h, "Bar"));
+}

@@ -2815,10 +2815,17 @@ fn auto_operation(app: &SolveApp, d: &mut Dialog) {
 /// was never set by hand: a Cut (or Intersect) aimed away from every body turns into the
 /// material when the other side has some. Without this, a Cut picked for a profile on a top
 /// face went up into the air and took nothing away.
-fn aim_picked_operation(app: &SolveApp, d: &mut Dialog) {
+fn aim_picked_operation(app: &SolveApp, d: &mut Dialog, op_picked: bool) {
     let Kind::Extrude { direction, operation, smart, thin: false, .. } = &d.kind else { return };
     // Preferences › Design › "Choose the operation automatically" off keeps the direction as it was.
-    if !app.preferences.auto_operation || smart.manual_dir || *direction >= 2 || d.editing.is_some() || to_object_on(&d.inputs) {
+    // An extrude being edited keeps its saved direction unless its operation is picked anew.
+    let edit_pick = d.editing.is_some() && op_picked;
+    if !app.preferences.auto_operation
+        || (smart.manual_dir && !edit_pick)
+        || *direction >= 2
+        || (d.editing.is_some() && !op_picked)
+        || to_object_on(&d.inputs)
+    {
         return;
     }
     if !matches!(OPS.get(*operation).copied(), Some("cut" | "intersect")) {
@@ -2941,7 +2948,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         if new_picks {
             auto_operation(app, &mut d);
         }
-        aim_picked_operation(app, &mut d);
+        aim_picked_operation(app, &mut d, op_picked);
     }
     auto_operation(app, &mut d);
     crate::op_auto::update(app, &mut d, ctx);
@@ -3994,7 +4001,13 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
             // A new Cut takes away from every shown body its tool meets, in any component, as
             // Fusion's does; a Join that meets none of the active component's bodies joins the
             // body it does meet (Preferences › Design › "Choose the operation automatically").
-            if d.editing.is_none() && app.preferences.auto_operation && matches!(OPS.get(*operation).copied(), Some("cut" | "join")) {
+            // An edit reaches out only when its operation is changed: re-OKing an old extrude
+            // keeps the scope it was made with.
+            let changed_op = d.editing.and_then(|(id, _)| s.doc.feature(id)).is_some_and(|f| match &f.kind {
+                FeatureKind::Extrude { operation: old, .. } => OPS.get(*operation).and_then(|o| Operation::parse(o)) != Some(*old),
+                _ => false,
+            });
+            if (d.editing.is_none() || changed_op) && app.preferences.auto_operation && matches!(OPS.get(*operation).copied(), Some("cut" | "join")) {
                 common["reach"] = json!("meets");
             }
             if *all {
