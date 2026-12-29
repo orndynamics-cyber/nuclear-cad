@@ -899,6 +899,13 @@ fn extrude(s: &mut Session, p: &Value) -> Result<Value> {
     } else if let Some(parts) = cut_scope(s, &p, operation, sketch, face_body, cmd)? {
         p.to_mut()["participants"] = json!(parts);
     }
+    if matches!(operation, Operation::Cut | Operation::Join)
+        && targets.is_empty()
+        && string_list(cmd, &p, "participants")?.is_empty()
+        && str_(&p, "reach").is_some_and(|r| r.eq_ignore_ascii_case("meets"))
+    {
+        targets.extend(bodies_met(s, &p, operation));
+    }
     if matches!(operation, Operation::Cut | Operation::Intersect) && targets.is_empty() && string_list(cmd, &p, "participants")?.is_empty() {
         // With every body hidden, every body, as before.
         targets = shown_scope(s).unwrap_or_default();
@@ -918,6 +925,50 @@ fn extrude(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let out = add_feature(s, &p, kind)?;
     into_new_component(s, &p, out)
+}
+
+/// `reach: meets` (the extrude window sends it): the shown bodies the tool really meets, in any
+/// component, as Fusion picks the bodies to cut. A Cut takes all of them. A Join keeps its usual
+/// scope when the tool meets a body of the active component; when it meets none of those, it
+/// joins the body it does meet (the first one's component only, so parts are never merged
+/// across components) instead of leaving a loose piece in the active component's first body.
+/// Empty: the usual scope. The tool is made once as a new body on a scratch copy.
+fn bodies_met(s: &Session, p: &Value, operation: Operation) -> Vec<String> {
+    let mut probe = p.clone();
+    if let Some(m) = probe.as_object_mut() {
+        m.remove("reach");
+        m.remove("name");
+        m.remove("body_name");
+        m.insert("operation".into(), json!("new"));
+    }
+    let mut scratch = s.scratch();
+    let Ok(reply) = scratch.execute("solid.extrude", &probe) else { return Vec::new() };
+    let made: Vec<String> = reply["created_bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let world = scratch.world_state();
+    let tools: Vec<solidcraft_doc::kernel::Body> = world.bodies.iter().filter(|b| made.contains(&b.name)).map(|b| b.body.clone()).collect();
+    if tools.is_empty() {
+        return Vec::new();
+    }
+    let st = s.model.state();
+    let met: Vec<&solidcraft_doc::ModelBody> = world
+        .bodies
+        .iter()
+        .filter(|b| !made.contains(&b.name) && s.body_visible(&b.name) && !b.body.is_mesh())
+        .filter(|b| b.body.meets_each(&tools).is_ok_and(|hits| hits.iter().any(|h| *h)))
+        .filter_map(|b| st.body(&b.name))
+        .collect();
+    match operation {
+        Operation::Cut => met.iter().map(|b| b.name.clone()).collect(),
+        Operation::Join => {
+            let own = active_scope(s, &st);
+            if met.iter().any(|b| own.iter().any(|o| o.name == b.name)) {
+                return Vec::new();
+            }
+            let Some(first) = met.first().map(|b| s.doc.model_body_component(b)) else { return Vec::new() };
+            met.iter().filter(|b| s.doc.model_body_component(b) == first).map(|b| b.name.clone()).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Fusion's "New Component" operation (`operation: new_component`, or `new_component: true`

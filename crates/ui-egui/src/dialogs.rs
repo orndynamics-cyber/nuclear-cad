@@ -3991,6 +3991,12 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
                 common["taper"] = json!(taper);
             }
             put(&mut common, &[("start_offset", start)]);
+            // A new Cut takes away from every shown body its tool meets, in any component, as
+            // Fusion's does; a Join that meets none of the active component's bodies joins the
+            // body it does meet (Preferences › Design › "Choose the operation automatically").
+            if d.editing.is_none() && app.preferences.auto_operation && matches!(OPS.get(*operation).copied(), Some("cut" | "join")) {
+                common["reach"] = json!("meets");
+            }
             if *all {
                 common["through_all"] = json!(true);
             }

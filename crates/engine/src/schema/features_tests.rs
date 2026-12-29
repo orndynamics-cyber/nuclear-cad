@@ -36,6 +36,7 @@ fn schemas_and_the_key_check_agree() {
             "operation",
             "participants",
             "profiles",
+            "reach",
             "side",
             "sketch",
             "start_offset",
